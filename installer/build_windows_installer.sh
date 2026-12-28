@@ -34,8 +34,7 @@ for runtime_dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
 done
 
 echo "==> 4/5 Exportando plantilla de Texture Pack 16×16..."
-cargo build -p voxel_game
-"$ROOT/target/debug/voxel_game" --export-template-pack "$STAGING/texture_packs/template"
+cargo run --release -p voxel_core --bin export_assets -- --export-template-pack "$STAGING/texture_packs/template"
 
 echo "==> 5/5 Generando instalador NSIS y ZIP portable..."
 makensis -V2 "$ROOT/installer/voxelcraft.nsi"

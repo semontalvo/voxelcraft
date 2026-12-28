@@ -28,7 +28,7 @@ jobs:
           Copy-Item target/release/voxel_game.exe dist/staging/VoxelCraft.exe
           Copy-Item README.md dist/staging/README.md
           Copy-Item installer/VoxelCraft-Debug.bat dist/staging/VoxelCraft-Debug.bat
-          ./dist/staging/VoxelCraft.exe --export-template-pack dist/staging/texture_packs/template
+          cargo run --release -p voxel_core --bin export_assets -- --export-template-pack dist/staging/texture_packs/template
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis -y
           }

@@ -17,14 +17,6 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUnInstDetails show
 
-VIProductVersion "0.2.0.0"
-VIAddVersionKey /LANG=${LANG_SPANISH} "ProductName" "${APP_NAME}"
-VIAddVersionKey /LANG=${LANG_SPANISH} "CompanyName" "${APP_PUBLISHER}"
-VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de ${APP_NAME}"
-VIAddVersionKey /LANG=${LANG_SPANISH} "FileVersion" "${APP_VERSION}.0"
-VIAddVersionKey /LANG=${LANG_SPANISH} "ProductVersion" "${APP_VERSION}"
-VIAddVersionKey /LANG=${LANG_SPANISH} "LegalCopyright" "MIT OR Apache-2.0"
-
 !define MUI_ABORTWARNING
 !define MUI_ICON "voxelcraft.ico"
 !define MUI_UNICON "voxelcraft.ico"
@@ -41,6 +33,14 @@ VIAddVersionKey /LANG=${LANG_SPANISH} "LegalCopyright" "MIT OR Apache-2.0"
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "Spanish"
+
+VIProductVersion "0.2.0.0"
+VIAddVersionKey /LANG=${LANG_SPANISH} "ProductName" "${APP_NAME}"
+VIAddVersionKey /LANG=${LANG_SPANISH} "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de ${APP_NAME}"
+VIAddVersionKey /LANG=${LANG_SPANISH} "FileVersion" "${APP_VERSION}.0"
+VIAddVersionKey /LANG=${LANG_SPANISH} "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=${LANG_SPANISH} "LegalCopyright" "MIT OR Apache-2.0"
 
 Section "${APP_NAME} (Requerido)" SecMain
     SectionIn RO
