@@ -1,0 +1,47 @@
+name: Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache de Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compilar release (Windows MSVC)
+        run: cargo build --release -p voxel_game
+
+      - name: Preparar archivos e instalar NSIS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/staging/texture_packs/template | Out-Null
+          Copy-Item target/release/voxel_game.exe dist/staging/VoxelCraft.exe
+          Copy-Item README.md dist/staging/README.md
+          Copy-Item installer/VoxelCraft-Debug.bat dist/staging/VoxelCraft-Debug.bat
+          ./dist/staging/VoxelCraft.exe --export-template-pack dist/staging/texture_packs/template
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y
+          }
+          makensis installer/voxelcraft.nsi
+          New-Item -ItemType Directory -Force -Path dist/portable/VoxelCraft-0.2.0-Windows-Portable | Out-Null
+          Copy-Item -Recurse dist/staging/* dist/portable/VoxelCraft-0.2.0-Windows-Portable/
+          New-Item -ItemType File -Force -Path dist/portable/VoxelCraft-0.2.0-Windows-Portable/portable.flag | Out-Null
+          Compress-Archive -Path dist/portable/VoxelCraft-0.2.0-Windows-Portable -DestinationPath dist/VoxelCraft-0.2.0-Windows-Portable.zip -Force
+
+      - name: Subir artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelCraft-Windows-Installer
+          path: |
+            dist/VoxelCraft-Setup-*.exe
+            dist/VoxelCraft-*-Windows-Portable.zip

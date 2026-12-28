@@ -1,0 +1,69 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/voxel_core",
+    "crates/voxel_game",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.2.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "std",
+    "multi_threaded",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_image",
+    "bevy_mesh",
+    "bevy_shader",
+    "bevy_material",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_light",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "bevy_text",
+    "default_font",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_ui_widgets",
+    "bevy_input_focus",
+    "bevy_picking",
+    "ui_picking",
+    "keyboard",
+    "mouse",
+    "png",
+    "tonemapping_luts",
+    "zstd_rust",
+    "x11",
+    "wayland",
+] }
+noise = "0.9"
+ahash = "0.8"
+lz4_flex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+futures-lite = "2"
+voxel_core = { path = "crates/voxel_core" }
+
+# Optimización para desarrollo fluido con Bevy
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Máxima optimización para compilación final
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

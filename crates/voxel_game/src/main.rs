@@ -1,0 +1,174 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
+mod atlas_plugin;
+mod atmosphere_plugin;
+mod entities_plugin;
+mod hud_plugin;
+mod player_plugin;
+mod simulation_plugin;
+mod state;
+mod world_plugin;
+
+use std::path::PathBuf;
+
+use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::prelude::*;
+use bevy::window::PresentMode;
+use voxel_core::atlas::{export_atlas_png, export_template_pack, load_atlas_with_pack};
+
+use crate::atlas_plugin::AtlasPlugin;
+use crate::atmosphere_plugin::AtmospherePlugin;
+use crate::entities_plugin::EntitiesPlugin;
+use crate::hud_plugin::HudPlugin;
+use crate::player_plugin::PlayerPlugin;
+use crate::simulation_plugin::SimulationPlugin;
+use crate::state::{GameConfig, GameSession};
+use crate::world_plugin::WorldPlugin;
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+fn resolve_data_root(force_portable: bool) -> PathBuf {
+    let exe_folder = exe_dir();
+    let has_portable_flag = exe_folder
+        .as_ref()
+        .map(|d| d.join("portable.flag").exists())
+        .unwrap_or(false);
+
+    if force_portable || has_portable_flag {
+        return exe_folder.unwrap_or_else(|| PathBuf::from("."));
+    }
+
+    if cfg!(target_os = "windows")
+        && let Some(appdata) = std::env::var_os("APPDATA")
+    {
+        return PathBuf::from(appdata).join("VoxelCraft");
+    }
+
+    PathBuf::from(".")
+}
+
+fn parse_args() -> (GameConfig, Option<PathBuf>, Option<PathBuf>) {
+    let mut world_name = "mundo_principal".to_string();
+    let mut seed: u64 = 2026_1228;
+    let mut pack_dir: Option<PathBuf> = None;
+    let mut export_atlas: Option<PathBuf> = None;
+    let mut export_pack: Option<PathBuf> = None;
+    let mut force_portable = false;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--seed" => {
+                if let Some(v) = args.next() {
+                    seed = v.parse().unwrap_or(seed);
+                }
+            }
+            "--world" => {
+                if let Some(v) = args.next() {
+                    world_name = v;
+                }
+            }
+            "--pack" => {
+                if let Some(v) = args.next() {
+                    pack_dir = Some(PathBuf::from(v));
+                }
+            }
+            "--export-atlas" => {
+                if let Some(v) = args.next() {
+                    export_atlas = Some(PathBuf::from(v));
+                }
+            }
+            "--export-template-pack" => {
+                if let Some(v) = args.next() {
+                    export_pack = Some(PathBuf::from(v));
+                }
+            }
+            "--portable" => {
+                force_portable = true;
+            }
+            _ => {}
+        }
+    }
+
+    let data_root = resolve_data_root(force_portable);
+
+    if pack_dir.is_none() {
+        let candidates = [
+            data_root.join("texture_packs").join("active"),
+            exe_dir()
+                .map(|d| d.join("texture_packs").join("active"))
+                .unwrap_or_else(|| PathBuf::from("texture_packs/active")),
+            PathBuf::from("texture_packs/active"),
+        ];
+        pack_dir = candidates.into_iter().find(|p| p.exists());
+    }
+
+    let world_dir = data_root.join("saves").join(&world_name);
+    let config = GameConfig {
+        world_name,
+        seed,
+        world_dir,
+        pack_dir,
+        render_distance: 8,
+        fov_deg: 75.0,
+    };
+    (config, export_atlas, export_pack)
+}
+
+fn main() {
+    let (config, export_atlas, export_pack) = parse_args();
+
+    if export_atlas.is_some() || export_pack.is_some() {
+        let atlas = load_atlas_with_pack(config.pack_dir.as_deref());
+        if let Some(path) = export_atlas {
+            export_atlas_png(&atlas, &path).expect("no se pudo exportar el atlas PNG");
+            println!(
+                "Atlas {}×{} exportado a {} ({} overrides externos)",
+                atlas.width,
+                atlas.height,
+                path.display(),
+                atlas.overrides_loaded
+            );
+        }
+        if let Some(dir) = export_pack {
+            export_template_pack(&atlas, &dir)
+                .expect("no se pudo exportar la plantilla de texture pack");
+            println!("Plantilla de texture pack exportada a {}", dir.display());
+        }
+        return;
+    }
+
+    App::new()
+        .insert_resource(config)
+        .init_resource::<GameSession>()
+        .insert_resource(Time::<Fixed>::from_hz(20.0))
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "VoxelCraft v0.2.0 — Rust + Bevy".into(),
+                    resolution: (1280, 720).into(),
+                    present_mode: PresentMode::AutoVsync,
+                    ..default()
+                }),
+                ..default()
+            }),
+            FrameTimeDiagnosticsPlugin::default(),
+        ))
+        .add_plugins((
+            AtlasPlugin,
+            WorldPlugin,
+            AtmospherePlugin,
+            EntitiesPlugin,
+            PlayerPlugin,
+            SimulationPlugin,
+            HudPlugin,
+        ))
+        .run();
+}

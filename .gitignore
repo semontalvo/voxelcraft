@@ -1,0 +1,7 @@
+/target
+/dist
+/saves
+/texture_packs/active
+*.log
+*.tmp
+.DS_Store
