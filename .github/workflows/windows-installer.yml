@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -30,9 +33,18 @@ jobs:
           Copy-Item installer/VoxelCraft-Debug.bat dist/staging/VoxelCraft-Debug.bat
           cargo run --release -p voxel_core --bin export_assets -- --export-template-pack dist/staging/texture_packs/template
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            choco install nsis -y
+            $nsisDir = "C:\Program Files (x86)\NSIS"
+            if (-not (Test-Path "$nsisDir\makensis.exe")) {
+              choco install nsis -y
+            }
+            if (Test-Path "$nsisDir\makensis.exe") {
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
           }
-          makensis installer/voxelcraft.nsi
+          makensis -V2 installer/voxelcraft.nsi
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis falló con código $LASTEXITCODE"
+          }
           New-Item -ItemType Directory -Force -Path dist/portable/VoxelCraft-0.2.0-Windows-Portable | Out-Null
           Copy-Item -Recurse dist/staging/* dist/portable/VoxelCraft-0.2.0-Windows-Portable/
           New-Item -ItemType File -Force -Path dist/portable/VoxelCraft-0.2.0-Windows-Portable/portable.flag | Out-Null
@@ -45,3 +57,19 @@ jobs:
           path: |
             dist/VoxelCraft-Setup-*.exe
             dist/VoxelCraft-*-Windows-Portable.zip
+
+      - name: Adjuntar instalador y ZIP al GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $setupExe = (Get-Item dist/VoxelCraft-Setup-*.exe | Select-Object -First 1).FullName
+          $portableZip = (Get-Item dist/VoxelCraft-*-Windows-Portable.zip | Select-Object -First 1).FullName
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "$setupExe" "$portableZip" --clobber
+          } else {
+            gh release create $tag "$setupExe" "$portableZip" --title "VoxelCraft $tag" --generate-notes
+          }
