@@ -48,16 +48,66 @@ fn advance_world_clock(session: Res<GameSession>, mut clock: ResMut<WorldClock>)
     }
 }
 
-fn step_world_ticks(session: Res<GameSession>, mut world: ResMut<WorldResource>) {
+fn step_world_ticks(
+    session: Res<GameSession>,
+    mut world: ResMut<WorldResource>,
+    mut progress: ResMut<WorldProgress>,
+    player_q: Query<&Player>,
+) {
     if session.screen != AppScreen::Playing {
         return;
     }
     let WorldResource {
         data,
         pending_updates,
+        furnaces,
         ..
     } = &mut *world;
     tick_world_simulation(data, pending_updates, 64);
+
+    // Ticks aleatorios de cultivo/césped/árboles cerca del jugador cada 10 ticks (~0.5 s).
+    if pending_updates.tick_counter.is_multiple_of(10)
+        && let Ok(p) = player_q.single()
+    {
+        let (pcx, pcz) = voxel_core::world_to_chunk(p.body.pos[0].floor() as i32, p.body.pos[2].floor() as i32);
+        let seed_base = pending_updates.tick_counter.wrapping_mul(0x9E37_79B9);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let _ = voxel_core::simulation::random_tick_chunk_blocks(
+                    data,
+                    pcx + dx,
+                    pcz + dz,
+                    seed_base ^ ((dx + 3) as u64) << 8 ^ ((dz + 3) as u64) << 16,
+                );
+            }
+        }
+    }
+
+    // Tolvas cada 8 ticks (~0.4 s): transfieren ítems entre cofres/hornos adyacentes.
+    if pending_updates.tick_counter.is_multiple_of(8) && !progress.chests.is_empty() {
+        let mut hopper_positions = Vec::new();
+        for (pos, _) in &progress.chests {
+            for dy in [-1, 1] {
+                let hp = [pos[0], pos[1] + dy, pos[2]];
+                if data.get_block(hp[0], hp[1], hp[2]) == BlockId::HOPPER {
+                    hopper_positions.push(hp);
+                }
+            }
+        }
+        let mut furn_vec: Vec<([i32; 3], voxel_core::furnace::FurnaceState)> =
+            furnaces.iter().map(|(&p, s)| (p, s.clone())).collect();
+        let mut touched = false;
+        for hp in hopper_positions {
+            if voxel_core::redstone::tick_hopper(hp, &mut progress.chests, &mut furn_vec) {
+                touched = true;
+            }
+        }
+        if touched {
+            for (p, s) in furn_vec {
+                furnaces.insert(p, s);
+            }
+        }
+    }
 }
 
 fn tick_furnaces(session: Res<GameSession>, mut world: ResMut<WorldResource>) {
@@ -89,12 +139,12 @@ fn tick_furnaces(session: Res<GameSession>, mut world: ResMut<WorldResource>) {
 fn update_survival_stats(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
+    mut progress: ResMut<WorldProgress>,
     world: Res<WorldResource>,
     mut player_q: Query<&mut Player>,
 ) {
     if session.screen != AppScreen::Playing
         || session.ui_mode != UiMode::Playing
-        || session.game_mode != GameMode::Survival
     {
         return;
     }
@@ -102,6 +152,16 @@ fn update_survival_stats(
         return;
     };
     let dt = time.delta_secs();
+
+    // Efectos de poción activos (también regeneración).
+    let regen = voxel_core::rpg::tick_effects(&mut session.active_effects, dt);
+    if regen > 0.0 && player.health < 20.0 {
+        player.health = (player.health + regen).min(20.0);
+    }
+
+    if session.game_mode != GameMode::Survival {
+        return;
+    }
 
     if player.body.sprinting {
         player.hunger_tick_accum += dt * 0.28;
@@ -143,17 +203,22 @@ fn update_survival_stats(
     }
 
     if player.health <= 0.0 {
-        let y = world
-            .data
-            .get_chunk(0, 0)
-            .map(|c| c.surface_solid_y(8, 8) + 2)
-            .unwrap_or(90);
-        player.body.pos = [8.5, y as f32, 8.5];
+        progress.last_death_pos = Some((player.body.pos, progress.dimension));
+        let spawn = progress.respawn_pos.unwrap_or_else(|| {
+            let y = world
+                .data
+                .get_chunk(0, 0)
+                .map(|c| c.surface_solid_y(8, 8) + 2)
+                .unwrap_or(90);
+            [8.5, y as f32, 8.5]
+        });
+        player.body.pos = spawn;
         player.body.vel = [0.0; 3];
         player.health = 20.0;
         player.hunger = 20.0;
         player.air = 10.0;
-        session.notify("¡Has caído! Reapareciendo en el punto inicial...");
+        session.active_effects.clear();
+        session.notify("¡Has caído! Reapareciendo en tu cama/punto inicial...");
     }
 }
 
@@ -168,10 +233,17 @@ fn track_play_time(
 }
 
 fn tick_status_banner(time: Res<Time>, mut session: ResMut<GameSession>) {
+    let dt = time.delta_secs();
     if let Some((_, ttl)) = &mut session.status_banner {
-        *ttl -= time.delta_secs();
+        *ttl -= dt;
         if *ttl <= 0.0 {
             session.status_banner = None;
+        }
+    }
+    if let Some((_, ttl)) = &mut session.advancement_toast {
+        *ttl -= dt;
+        if *ttl <= 0.0 {
+            session.advancement_toast = None;
         }
     }
 }
@@ -220,6 +292,15 @@ pub fn save_world_now(
         play_time_secs: progress.play_time_secs,
         visited_nether: progress.visited_nether,
         visited_end: progress.visited_end,
+        chests: progress.chests.clone(),
+        signs: progress.signs.clone(),
+        respawn_pos: progress.respawn_pos,
+        last_death_pos: progress.last_death_pos,
+        xp_level: progress.xp_level,
+        xp_points: progress.xp_points,
+        unlocked_advancements: progress.unlocked_advancements.clone(),
+        weather: session.weather,
+        block_edit_log: progress.block_edit_log.clone(),
     };
     let _ = save_world_meta(&config.world_dir, &meta);
     saved_chunks

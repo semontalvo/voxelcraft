@@ -1,10 +1,11 @@
 use ahash::AHashMap;
 use bevy::prelude::*;
 use voxel_core::DimensionId;
+use voxel_core::audio_synth::SfxId;
 use voxel_core::entities::{
-    DragonPhase, DroppedItemSim, EndCrystalSim, MobKind, MobSim, ProjectileKind, ProjectileSim,
-    VoidDragonSim, can_pickup_item, ray_intersects_aabb, step_dropped_item, step_mob,
-    step_projectile, step_void_dragon,
+    DragonPhase, DroppedItemSim, EndCrystalSim, MobAction, MobKind, MobSim, ProjectileKind,
+    ProjectileSim, VoidDragonSim, XpOrbSim, can_pickup_item, ray_intersects_aabb,
+    step_dropped_item, step_mob_ex, step_projectile, step_void_dragon, step_xp_orb,
 };
 use voxel_core::inventory::{ItemId, ItemStack};
 use voxel_core::mob_skins::{SkinKind, SkinRegion};
@@ -15,12 +16,13 @@ use crate::atlas_plugin::VoxelMaterials;
 use crate::atmosphere_plugin::WorldClock;
 use crate::mesh_helpers::{build_block_mini_mesh, build_item_quad_mesh, build_uv_box_mesh};
 use crate::state::{
-    AppScreen, GameMode, GameSession, Player, ReturnToMenuMessage, StartWorldMessage,
-    SwitchDimensionMessage, UiMode, WorldProgress,
+    AppScreen, GameMode, GameSession, LanBroadcastMessage, PlaySfxMessage, Player,
+    ReturnToMenuMessage, SpawnParticlesMessage, StartWorldMessage, SwitchDimensionMessage, UiMode,
+    WorldProgress,
 };
 use crate::world_plugin::WorldResource;
 
-const MAX_LIVE_MOBS: usize = 14;
+const MAX_LIVE_MOBS: usize = 16;
 const SPAWN_INTERVAL_SECS: f32 = 3.2;
 const DESPAWN_DIST_SQ: f32 = 64.0 * 64.0;
 const ITEM_MAX_AGE: f32 = 300.0;
@@ -36,6 +38,9 @@ pub struct MobLimb {
 
 #[derive(Component)]
 pub struct DroppedItemEntity(pub DroppedItemSim);
+
+#[derive(Component)]
+pub struct XpOrbEntity(pub XpOrbSim);
 
 #[derive(Component)]
 pub struct EndCrystalEntity {
@@ -60,7 +65,21 @@ pub struct SpawnDropMessage {
     pub stack: ItemStack,
 }
 
-/// Mensaje interno para lanzar proyectiles (`Arrow`, `Fireball`, `ThrownVoidEye`).
+/// Mensaje interno para generar un mob (usado por `/summon` y comandos).
+#[derive(Message, Clone, Debug)]
+pub struct SpawnMobMessage {
+    pub kind: MobKind,
+    pub pos: [f32; 3],
+}
+
+/// Mensaje interno para soltar un orbe de experiencia.
+#[derive(Message, Clone, Debug)]
+pub struct SpawnXpOrbMessage {
+    pub pos: [f32; 3],
+    pub value: u32,
+}
+
+/// Mensaje interno para lanzar proyectiles (`Arrow`, `EnemyArrow`, `Fireball`, `ThrownVoidEye`).
 #[derive(Message, Clone, Debug)]
 pub struct SpawnProjectileMessage {
     pub kind: ProjectileKind,
@@ -79,6 +98,8 @@ struct EntityRenderAssets {
     fireball_mat: Handle<StandardMaterial>,
     eye_mesh: Handle<Mesh>,
     eye_mat: Handle<StandardMaterial>,
+    xp_mesh: Handle<Mesh>,
+    xp_mat: Handle<StandardMaterial>,
     quad_cache: AHashMap<ItemId, Handle<Mesh>>,
     block_cache: AHashMap<u16, Handle<Mesh>>,
 }
@@ -109,6 +130,8 @@ impl Plugin for EntitiesPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SpawnDropMessage>()
             .add_message::<SpawnProjectileMessage>()
+            .add_message::<SpawnMobMessage>()
+            .add_message::<SpawnXpOrbMessage>()
             .insert_resource(MobSpawnTimer(Timer::from_seconds(
                 SPAWN_INTERVAL_SECS,
                 TimerMode::Repeating,
@@ -119,6 +142,8 @@ impl Plugin for EntitiesPlugin {
                 Update,
                 (
                     sync_entities_on_world_events,
+                    process_spawn_mobs,
+                    process_spawn_xp_orbs,
                     process_spawn_drops,
                     process_spawn_projectiles,
                     handle_manual_mob_spawn,
@@ -126,6 +151,7 @@ impl Plugin for EntitiesPlugin {
                     update_mobs,
                     update_end_crystals_and_dragon,
                     update_projectiles,
+                    update_xp_orbs,
                     update_dropped_items,
                 )
                     .chain(),
@@ -170,19 +196,43 @@ fn setup_entity_assets(
             cull_mode: None,
             ..default()
         }),
+        xp_mesh: meshes.add(Cuboid::new(0.18, 0.18, 0.18)),
+        xp_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.45, 0.98, 0.35),
+            emissive: LinearRgba::rgb(0.9, 2.4, 0.5),
+            ..default()
+        }),
         quad_cache: AHashMap::new(),
         block_cache: AHashMap::new(),
     });
 }
 
-fn mob_skin(kind: MobKind) -> SkinKind {
-    match kind {
+fn mob_skin(mob: &MobSim) -> SkinKind {
+    match mob.kind {
         MobKind::Pig => SkinKind::Pig,
         MobKind::Cow => SkinKind::Cow,
         MobKind::Zombie => SkinKind::Zombie,
         MobKind::Slime => SkinKind::Slime,
         MobKind::VoidStalker => SkinKind::VoidStalker,
         MobKind::BlazeSpirit => SkinKind::BlazeSpirit,
+        MobKind::Creeper => SkinKind::Creeper,
+        MobKind::Skeleton => SkinKind::Skeleton,
+        MobKind::Spider => SkinKind::Spider,
+        MobKind::Sheep => {
+            if mob.sheared {
+                SkinKind::SheepSheared
+            } else {
+                SkinKind::Sheep
+            }
+        }
+        MobKind::Wolf => {
+            if mob.tamed {
+                SkinKind::WolfTamed
+            } else {
+                SkinKind::Wolf
+            }
+        }
+        MobKind::Villager => SkinKind::Villager,
     }
 }
 
@@ -194,12 +244,13 @@ fn spawn_mob_entity(
     kind: MobKind,
     pos: [f32; 3],
 ) {
-    let mat = voxel_mats.skin_mats[&mob_skin(kind)].clone();
+    let sim = MobSim::new(kind, pos);
+    let mat = voxel_mats.skin_mats[&mob_skin(&sim)].clone();
     let root = commands
         .spawn((
             Transform::from_xyz(pos[0], pos[1], pos[2]),
             Visibility::Visible,
-            MobEntity(MobSim::new(kind, pos)),
+            MobEntity(sim),
         ))
         .id();
 
@@ -358,6 +409,185 @@ fn spawn_mob_entity(
                 ));
             }
         }
+        MobKind::Creeper => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.48, 0.48, 0.48), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 1.56, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.48, 0.78, 0.28), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.94, 0.0),
+            ));
+            for (x, z, s) in [
+                (-0.16, -0.18, 1.0),
+                (0.16, -0.18, -1.0),
+                (-0.16, 0.18, -1.0),
+                (0.16, 0.18, 1.0),
+            ] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.20, 0.48, 0.20), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 0.24, z),
+                    MobLimb {
+                        swing_sign: s,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+        }
+        MobKind::Skeleton => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.46, 0.46, 0.46), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 1.60, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.42, 0.68, 0.20), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 1.04, 0.0),
+            ));
+            for (x, s) in [(-0.29, -1.0), (0.29, 1.0)] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.12, 0.66, 0.12), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 1.08, -0.14),
+                    MobLimb {
+                        swing_sign: s * 0.6,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+            for (x, s) in [(-0.12, 1.0), (0.12, -1.0)] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.12, 0.72, 0.12), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 0.36, 0.0),
+                    MobLimb {
+                        swing_sign: s,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+        }
+        MobKind::Spider => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.68, 0.46, 0.68), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.44, 0.28),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.46, 0.42, 0.46), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.42, -0.32),
+            ));
+            for side in [-1.0f32, 1.0f32] {
+                for i in 0..4 {
+                    let z = -0.24 + i as f32 * 0.22;
+                    let sign = if (i % 2 == 0) ^ (side > 0.0) { 1.0 } else { -1.0 };
+                    p.spawn((
+                        Mesh3d(add_box(meshes, Vec3::new(0.56, 0.10, 0.10), SkinRegion::Limb, SkinRegion::Limb)),
+                        MeshMaterial3d(mat.clone()),
+                        Transform::from_xyz(side * 0.48, 0.28, z)
+                            .with_rotation(Quat::from_rotation_z(side * -0.45)),
+                        MobLimb {
+                            swing_sign: sign * 0.4,
+                            is_blaze_rod: None,
+                        },
+                    ));
+                }
+            }
+        }
+        MobKind::Sheep => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.68, 0.56, 0.96), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.72, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.42, 0.42, 0.48), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.90, -0.60),
+            ));
+            for (x, z, s) in [
+                (-0.20, -0.30, 1.0),
+                (0.20, -0.30, -1.0),
+                (-0.20, 0.30, -1.0),
+                (0.20, 0.30, 1.0),
+            ] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.18, 0.46, 0.18), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 0.23, z),
+                    MobLimb {
+                        swing_sign: s,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+        }
+        MobKind::Wolf => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.44, 0.38, 0.76), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.46, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.38, 0.36, 0.42), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.62, -0.46),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.12, 0.12, 0.42), SkinRegion::Limb, SkinRegion::Limb)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.50, 0.52).with_rotation(Quat::from_rotation_x(0.45)),
+            ));
+            for (x, z, s) in [
+                (-0.14, -0.24, 1.0),
+                (0.14, -0.24, -1.0),
+                (-0.14, 0.24, -1.0),
+                (0.14, 0.24, 1.0),
+            ] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.13, 0.34, 0.13), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 0.17, z),
+                    MobLimb {
+                        swing_sign: s,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+        }
+        MobKind::Villager => {
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.48, 0.58, 0.48), SkinRegion::HeadFront, SkinRegion::HeadSide)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 1.56, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.52, 0.90, 0.34), SkinRegion::Body, SkinRegion::Body)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.88, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(add_box(meshes, Vec3::new(0.68, 0.22, 0.22), SkinRegion::Limb, SkinRegion::Limb)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 1.12, -0.24),
+            ));
+            for (x, s) in [(-0.14, 1.0), (0.14, -1.0)] {
+                p.spawn((
+                    Mesh3d(add_box(meshes, Vec3::new(0.22, 0.56, 0.22), SkinRegion::Limb, SkinRegion::Limb)),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(x, 0.28, 0.0),
+                    MobLimb {
+                        swing_sign: s,
+                        is_blaze_rod: None,
+                    },
+                ));
+            }
+        }
     });
 }
 
@@ -477,6 +707,7 @@ fn sync_entities_on_world_events(
     projs_q: Query<Entity, With<ProjectileEntity>>,
     crystals_q: Query<Entity, With<EndCrystalEntity>>,
     dragons_q: Query<Entity, With<VoidDragonEntity>>,
+    orbs_q: Query<Entity, With<XpOrbEntity>>,
 ) {
     let changed_world = start_r.read().count() > 0;
     let changed_dim = dim_r.read().count() > 0;
@@ -491,12 +722,42 @@ fn sync_entities_on_world_events(
         .chain(projs_q.iter())
         .chain(crystals_q.iter())
         .chain(dragons_q.iter())
+        .chain(orbs_q.iter())
     {
         commands.entity(e).despawn();
     }
 
     if !to_menu && progress.dimension == DimensionId::End {
         spawn_end_boss_and_crystals(&mut commands, &mut meshes, &voxel_mats, &progress);
+    }
+}
+
+fn process_spawn_mobs(
+    mut commands: Commands,
+    mut reader: MessageReader<SpawnMobMessage>,
+    voxel_mats: Res<VoxelMaterials>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    for msg in reader.read() {
+        spawn_mob_entity(&mut commands, &mut meshes, &voxel_mats, msg.kind, msg.pos);
+    }
+}
+
+fn process_spawn_xp_orbs(
+    mut commands: Commands,
+    mut reader: MessageReader<SpawnXpOrbMessage>,
+    assets: Res<EntityRenderAssets>,
+) {
+    for msg in reader.read() {
+        if msg.value == 0 {
+            continue;
+        }
+        commands.spawn((
+            Mesh3d(assets.xp_mesh.clone()),
+            MeshMaterial3d(assets.xp_mat.clone()),
+            Transform::from_xyz(msg.pos[0], msg.pos[1], msg.pos[2]),
+            XpOrbEntity(XpOrbSim::new(msg.pos, msg.value)),
+        ));
     }
 }
 
@@ -540,7 +801,9 @@ fn process_spawn_projectiles(
 ) {
     for msg in reader.read() {
         let (mesh, mat) = match msg.kind {
-            ProjectileKind::Arrow => (assets.arrow_mesh.clone(), assets.arrow_mat.clone()),
+            ProjectileKind::Arrow | ProjectileKind::EnemyArrow => {
+                (assets.arrow_mesh.clone(), assets.arrow_mat.clone())
+            }
             ProjectileKind::Fireball => (assets.fireball_mesh.clone(), assets.fireball_mat.clone()),
             ProjectileKind::ThrownVoidEye => (assets.eye_mesh.clone(), assets.eye_mat.clone()),
         };
@@ -624,6 +887,35 @@ fn natural_mob_spawner(
     };
 
     let roll = rng.next();
+
+    // Generación periódica en mazmorras (`MOB_SPAWNER`) si el jugador está cerca.
+    if progress.dimension == DimensionId::Overworld {
+        let px = player.body.pos[0].floor() as i32;
+        let py = player.body.pos[1].floor() as i32;
+        let pz = player.body.pos[2].floor() as i32;
+        let dg = voxel_core::worldgen::nearest_dungeon_center(world.generator.seed, px, pz);
+        let ddx = dg[0] - px;
+        let ddy = dg[1] - py;
+        let ddz = dg[2] - pz;
+        if ddx * ddx + ddy * ddy + ddz * ddz <= 16 * 16
+            && world.data.get_block(dg[0], dg[1], dg[2]) == voxel_core::block::BlockId::MOB_SPAWNER
+        {
+            let sk = match roll % 3 {
+                0 => MobKind::Skeleton,
+                1 => MobKind::Spider,
+                _ => MobKind::Zombie,
+            };
+            spawn_mob_entity(
+                &mut commands,
+                &mut meshes,
+                &voxel_mats,
+                sk,
+                [dg[0] as f32 + 1.5, dg[1] as f32, dg[2] as f32 + 0.5],
+            );
+            return;
+        }
+    }
+
     let angle = ((roll % 360) as f32).to_radians();
     let dist = 12.0 + ((roll >> 16) % 16) as f32;
     let sx = (player.body.pos[0] + angle.cos() * dist).floor() as i32;
@@ -645,15 +937,30 @@ fn natural_mob_spawner(
             let tod = clock.time_of_day();
             let is_day = tod < 12_500 || tod > 23_500;
             let k = if is_day {
-                if (roll >> 8).is_multiple_of(2) {
-                    MobKind::Pig
+                let vc = voxel_core::worldgen::nearest_village_center(world.generator.seed, sx, sz);
+                let near_village = (vc[0] - sx).abs() <= 24 && (vc[2] - sz).abs() <= 24;
+                let villagers_alive = mobs_q
+                    .iter()
+                    .filter(|m| m.0.kind == MobKind::Villager)
+                    .count();
+                if near_village && villagers_alive < 3 {
+                    MobKind::Villager
                 } else {
-                    MobKind::Cow
+                    match (roll >> 8) % 6 {
+                        0 => MobKind::Pig,
+                        1 => MobKind::Cow,
+                        2 | 3 => MobKind::Sheep,
+                        4 => MobKind::Wolf,
+                        _ => MobKind::Cow,
+                    }
                 }
             } else {
-                match (roll >> 8) % 5 {
+                match (roll >> 8) % 7 {
                     0 => MobKind::VoidStalker,
                     1 => MobKind::Slime,
+                    2 => MobKind::Creeper,
+                    3 => MobKind::Skeleton,
+                    4 => MobKind::Spider,
                     _ => MobKind::Zombie,
                 }
             };
@@ -689,23 +996,114 @@ fn natural_mob_spawner(
     );
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct MobUpdateEvents<'w> {
+    world: ResMut<'w, WorldResource>,
+    session: ResMut<'w, GameSession>,
+    progress: ResMut<'w, WorldProgress>,
+    drop_writer: MessageWriter<'w, SpawnDropMessage>,
+    proj_writer: MessageWriter<'w, SpawnProjectileMessage>,
+    xp_writer: MessageWriter<'w, SpawnXpOrbMessage>,
+    particles: MessageWriter<'w, SpawnParticlesMessage>,
+    sfx: MessageWriter<'w, PlaySfxMessage>,
+    lan: MessageWriter<'w, LanBroadcastMessage>,
+}
+
+fn trigger_explosion_in_world(
+    center: [f32; 3],
+    radius: f32,
+    player: &mut Player,
+    ctx: &mut MobUpdateEvents,
+    roll: u32,
+) {
+    let mut queue = vec![(center, radius)];
+    let mut total_blocks = 0usize;
+    while let Some((c, r)) = queue.pop() {
+        let exp = voxel_core::containers::detonate_explosion(&mut ctx.world.data, c, r);
+        for (idx, (bpos, bid)) in exp.broken_blocks.iter().enumerate() {
+            ctx.progress.record_block_edit(*bpos, voxel_core::block::BlockId::AIR.0);
+            ctx.lan.write(LanBroadcastMessage {
+                packet: voxel_core::net_lan::LanPacket::BlockEdit {
+                    dimension: ctx.progress.dimension,
+                    pos: *bpos,
+                    block_id: voxel_core::block::BlockId::AIR.0,
+                },
+            });
+            if bid.0 == voxel_core::block::BlockId::CHEST.0
+                && let Some(pos_i) = ctx.progress.chests.iter().position(|(p, _)| p == bpos)
+            {
+                let (_, mut chest) = ctx.progress.chests.swap_remove(pos_i);
+                for st in chest.drain_all() {
+                    ctx.drop_writer.write(SpawnDropMessage {
+                        pos: [bpos[0] as f32 + 0.5, bpos[1] as f32 + 0.5, bpos[2] as f32 + 0.5],
+                        vel: [0.0, 2.5, 0.0],
+                        stack: st,
+                    });
+                }
+            } else if idx % 3 == 0 {
+                if let Some((item, count)) = voxel_core::inventory::drop_for_block_ex(*bid, None, idx as u32) {
+                    ctx.drop_writer.write(SpawnDropMessage {
+                        pos: [bpos[0] as f32 + 0.5, bpos[1] as f32 + 0.5, bpos[2] as f32 + 0.5],
+                        vel: [
+                            ((idx as f32 * 1.7).sin()) * 2.0,
+                            3.0,
+                            ((idx as f32 * 2.3).cos()) * 2.0,
+                        ],
+                        stack: ItemStack::new(item, count),
+                    });
+                }
+            }
+            total_blocks += 1;
+        }
+        for tpos in exp.chain_tnt {
+            ctx.progress.record_block_edit(tpos, voxel_core::block::BlockId::AIR.0);
+            queue.push(([tpos[0] as f32 + 0.5, tpos[1] as f32 + 0.5, tpos[2] as f32 + 0.5], 4.2));
+        }
+        ctx.particles.write(SpawnParticlesMessage {
+            pos: Vec3::from_array(c),
+            color: Color::srgb(0.95, 0.65, 0.25),
+            count: 24,
+            spread: 1.6,
+            speed: 5.5,
+        });
+        if total_blocks > 256 {
+            break;
+        }
+    }
+
+    ctx.sfx.write(PlaySfxMessage::at(SfxId::Explosion, Vec3::from_array(center)));
+    ctx.session.camera_shake = ctx.session.camera_shake.max(0.6);
+
+    if ctx.session.game_mode == GameMode::Survival && ctx.session.ui_mode == UiMode::Playing {
+        let ppos = player.body.pos;
+        let dx = ppos[0] - center[0];
+        let dy = ppos[1] + 0.9 - center[1];
+        let dz = ppos[2] - center[2];
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d < radius * 2.2 {
+            let mut raw = (1.0 - d / (radius * 2.2)) * 16.0;
+            if ctx.session.shield_blocking {
+                raw *= 0.35;
+            }
+            let dmg = player.inventory.absorb_damage(raw, roll);
+            player.health = (player.health - dmg).max(0.0);
+        }
+    }
+}
+
 fn update_mobs(
     mut commands: Commands,
     time: Res<Time>,
-    world: Res<WorldResource>,
     clock: Res<WorldClock>,
     voxel_mats: Res<VoxelMaterials>,
-    session: Res<GameSession>,
-    mut progress: ResMut<WorldProgress>,
     mut player_q: Query<&mut Player>,
     mut mobs_q: Query<(Entity, &mut MobEntity, &mut Transform, &Children)>,
     mut limbs_q: Query<(&MobLimb, &mut Transform), Without<MobEntity>>,
     mut mat_q: Query<&mut MeshMaterial3d<StandardMaterial>>,
-    mut drop_writer: MessageWriter<SpawnDropMessage>,
-    mut proj_writer: MessageWriter<SpawnProjectileMessage>,
     mut rng: ResMut<EntityRng>,
+    mut ctx: MobUpdateEvents,
 ) {
-    if session.screen != AppScreen::Playing {
+    if ctx.session.screen != AppScreen::Playing {
         return;
     }
     let Ok(mut player) = player_q.single_mut() else {
@@ -714,8 +1112,19 @@ fn update_mobs(
     let dt = time.delta_secs();
     let elapsed = time.elapsed_secs();
     let tod = clock.time_of_day();
-    let is_day = progress.dimension == DimensionId::Overworld && (tod < 12_500 || tod > 23_500);
+    let is_day = ctx.progress.dimension == DimensionId::Overworld && (tod < 12_500 || tod > 23_500);
     let ppos = player.body.pos;
+
+    // Lobos domesticados activos pueden defender al jugador mordiendo hostiles cercanos.
+    let mut wolf_positions: Vec<[f32; 3]> = Vec::new();
+    for (_, mob, _, _) in &mobs_q {
+        if mob.0.kind == MobKind::Wolf && mob.0.tamed && !mob.0.sitting && !mob.0.dead {
+            wolf_positions.push(mob.0.pos);
+        }
+    }
+
+    let mut explosions: Vec<([f32; 3], f32)> = Vec::new();
+    let last_roll = rng.next() as u32;
 
     for (ent, mut mob, mut tf, children) in &mut mobs_q {
         let dx = mob.0.pos[0] - ppos[0];
@@ -725,21 +1134,69 @@ fn update_mobs(
             continue;
         }
 
+        // Defensa de lobos domesticados contra hostiles a menos de 2.8 bloques.
+        if mob.0.kind.is_hostile() && mob.0.hurt_timer <= 0.0 && !wolf_positions.is_empty() {
+            for &wp in &wolf_positions {
+                let wx = mob.0.pos[0] - wp[0];
+                let wz = mob.0.pos[2] - wp[2];
+                if wx * wx + wz * wz <= 2.8 * 2.8 {
+                    let dir = Vec3::new(wx, 0.25, wz).normalize_or_zero().to_array();
+                    voxel_core::entities::apply_mob_hit(&mut mob.0, 4.0, dir);
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::Hit, Vec3::from_array(mob.0.pos)));
+                    break;
+                }
+            }
+        }
+
+        let prev_fuse = mob.0.fuse_timer;
         let seed = rng.next();
-        let dmg = step_mob(&mut mob.0, ppos, is_day, &world.data, dt, seed);
+        let outcome = step_mob_ex(&mut mob.0, ppos, is_day, &ctx.world.data, dt, seed);
+
+        if mob.0.kind == MobKind::Creeper && prev_fuse <= 0.0 && mob.0.fuse_timer > 0.0 {
+            ctx.sfx.write(PlaySfxMessage::at(SfxId::FuseHiss, Vec3::from_array(mob.0.pos)));
+        }
+
+        match outcome.action {
+            MobAction::Explode { pos, radius } => {
+                explosions.push((pos, radius));
+            }
+            MobAction::ShootArrow { origin, vel } => {
+                ctx.proj_writer.write(SpawnProjectileMessage {
+                    kind: ProjectileKind::EnemyArrow,
+                    pos: origin,
+                    vel,
+                    max_age: 4.5,
+                    target_pos: None,
+                });
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::BowShoot, Vec3::from_array(origin)));
+            }
+            MobAction::None => {}
+        }
 
         if mob.0.dead {
-            progress.mobs_defeated += 1;
-            for stack in mob.0.kind.drop_table(seed) {
-                drop_writer.write(SpawnDropMessage {
-                    pos: [mob.0.pos[0], mob.0.pos[1] + 0.5, mob.0.pos[2]],
-                    vel: [
-                        ((seed & 7) as f32 - 3.5) * 0.4,
-                        3.2,
-                        (((seed >> 4) & 7) as f32 - 3.5) * 0.4,
-                    ],
-                    stack,
-                });
+            if !matches!(outcome.action, MobAction::Explode { .. }) {
+                ctx.progress.mobs_defeated += 1;
+                if mob.0.kind.is_hostile() {
+                    ctx.progress.unlock(voxel_core::rpg::AdvancementId::MonsterHunter, &mut ctx.session);
+                }
+                let xp = mob.0.kind.xp_reward();
+                if xp > 0 {
+                    ctx.xp_writer.write(SpawnXpOrbMessage {
+                        pos: [mob.0.pos[0], mob.0.pos[1] + 0.5, mob.0.pos[2]],
+                        value: xp,
+                    });
+                }
+                for stack in mob.0.kind.drop_table(seed) {
+                    ctx.drop_writer.write(SpawnDropMessage {
+                        pos: [mob.0.pos[0], mob.0.pos[1] + 0.5, mob.0.pos[2]],
+                        vel: [
+                            ((seed & 7) as f32 - 3.5) * 0.4,
+                            3.2,
+                            (((seed >> 4) & 7) as f32 - 3.5) * 0.4,
+                        ],
+                        stack,
+                    });
+                }
             }
             commands.entity(ent).despawn();
             continue;
@@ -747,7 +1204,7 @@ fn update_mobs(
 
         // Espíritu Ígneo dispara bola de fuego periódicamente si ve al jugador
         if mob.0.kind == MobKind::BlazeSpirit
-            && session.game_mode == GameMode::Survival
+            && ctx.session.game_mode == GameMode::Survival
             && dx * dx + dz * dz < 18.0 * 18.0
             && mob.0.attack_cooldown <= 0.0
         {
@@ -758,27 +1215,43 @@ fn update_mobs(
                 ppos[2] - mob.0.pos[2],
             )
             .normalize_or_zero();
-            proj_writer.write(SpawnProjectileMessage {
+            ctx.proj_writer.write(SpawnProjectileMessage {
                 kind: ProjectileKind::Fireball,
                 pos: [mob.0.pos[0], mob.0.pos[1] + 1.3, mob.0.pos[2]],
                 vel: (to_p * 11.0).to_array(),
                 max_age: 4.0,
                 target_pos: None,
             });
+            ctx.sfx.write(PlaySfxMessage::at(SfxId::BowShoot, Vec3::from_array(mob.0.pos)));
         }
 
-        if dmg > 0.0 && session.game_mode == GameMode::Survival && session.ui_mode == UiMode::Playing {
-            player.health = (player.health - dmg).max(0.0);
+        if outcome.melee_damage > 0.0
+            && ctx.session.game_mode == GameMode::Survival
+            && ctx.session.ui_mode == UiMode::Playing
+        {
+            let mut raw = outcome.melee_damage;
+            if ctx.session.shield_blocking {
+                raw *= 0.35;
+                ctx.sfx.write(PlaySfxMessage::global(SfxId::Hit));
+            } else {
+                ctx.sfx.write(PlaySfxMessage::global(SfxId::PlayerHurt));
+            }
+            let final_dmg = player.inventory.absorb_damage(raw, seed as u32);
+            player.health = (player.health - final_dmg).max(0.0);
+            ctx.session.camera_shake = ctx.session.camera_shake.max(0.16);
         }
 
         tf.translation = Vec3::new(mob.0.pos[0], mob.0.pos[1], mob.0.pos[2]);
         tf.rotation = Quat::from_rotation_y(mob.0.yaw);
 
         let speed = mob.0.vel[0].hypot(mob.0.vel[2]);
-        let target_mat = if mob.0.hurt_timer > 0.0 {
+        let fuse_flash = mob.0.kind == MobKind::Creeper
+            && mob.0.fuse_timer > 0.0
+            && ((mob.0.fuse_timer * 10.0) as i32) % 2 == 0;
+        let target_mat = if mob.0.hurt_timer > 0.0 || fuse_flash {
             voxel_mats.hurt_mat.clone()
         } else {
-            voxel_mats.skin_mats[&mob_skin(mob.0.kind)].clone()
+            voxel_mats.skin_mats[&mob_skin(&mob.0)].clone()
         };
 
         for child in children.iter() {
@@ -800,6 +1273,10 @@ fn update_mobs(
             }
         }
     }
+
+    for (pos, radius) in explosions {
+        trigger_explosion_in_world(pos, radius, &mut player, &mut ctx, last_roll);
+    }
 }
 
 fn update_end_crystals_and_dragon(
@@ -815,6 +1292,8 @@ fn update_end_crystals_and_dragon(
     mut dragons_q: Query<(Entity, &mut VoidDragonEntity, &mut Transform, &Children), Without<EndCrystalEntity>>,
     mut wings_q: Query<(&DragonWing, &mut Transform), (Without<EndCrystalEntity>, Without<VoidDragonEntity>)>,
     mut mat_q: Query<&mut MeshMaterial3d<StandardMaterial>>,
+    mut sfx_writer: MessageWriter<PlaySfxMessage>,
+    mut xp_writer: MessageWriter<SpawnXpOrbMessage>,
 ) {
     if session.screen != AppScreen::Playing || progress.dimension != DimensionId::End {
         return;
@@ -845,11 +1324,20 @@ fn update_end_crystals_and_dragon(
     for (ent, mut d, mut tf, children) in &mut dragons_q {
         let dmg = step_void_dragon(&mut d.0, &crystal_sims, player.body.pos, dt);
         if dmg > 0.0 && session.game_mode == GameMode::Survival && session.ui_mode == UiMode::Playing {
-            player.health = (player.health - dmg).max(0.0);
+            let final_dmg = player.inventory.absorb_damage(dmg, (elapsed * 100.0) as u32);
+            player.health = (player.health - final_dmg).max(0.0);
+            session.camera_shake = session.camera_shake.max(0.32);
+            sfx_writer.write(PlaySfxMessage::global(SfxId::PlayerHurt));
         }
         if d.0.phase == DragonPhase::Defeated {
             progress.dragon_defeated = true;
             progress.mobs_defeated += 1;
+            progress.unlock(voxel_core::rpg::AdvancementId::TheEnd, &mut session);
+            xp_writer.write(SpawnXpOrbMessage {
+                pos: d.0.pos,
+                value: 150,
+            });
+            sfx_writer.write(PlaySfxMessage::global(SfxId::DragonRoar));
             activate_end_return_portal(&mut world.data);
             commands.entity(ent).despawn();
             session.notify("¡DRAGÓN DEL VACÍO DERROTADO! Entra al Portal de Retorno en el centro.");
@@ -890,7 +1378,7 @@ fn update_projectiles(
     mut commands: Commands,
     time: Res<Time>,
     world: Res<WorldResource>,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     mut progress: ResMut<WorldProgress>,
     mut player_q: Query<&mut Player>,
     mut projs_q: Query<(Entity, &mut ProjectileEntity, &mut Transform)>,
@@ -898,6 +1386,8 @@ fn update_projectiles(
     mut crystals_q: Query<&mut EndCrystalEntity>,
     mut dragons_q: Query<&mut VoidDragonEntity>,
     mut drop_writer: MessageWriter<SpawnDropMessage>,
+    mut sfx_writer: MessageWriter<PlaySfxMessage>,
+    mut rng: ResMut<EntityRng>,
 ) {
     if session.screen != AppScreen::Playing {
         return;
@@ -920,14 +1410,28 @@ fn update_projectiles(
             continue;
         }
 
-        if proj.0.kind == ProjectileKind::Fireball {
+        if proj.0.kind == ProjectileKind::Fireball || proj.0.kind == ProjectileKind::EnemyArrow {
             let ppos = player.body.pos;
             if (proj.0.pos[0] - ppos[0]).abs() < 0.85
                 && (proj.0.pos[1] - (ppos[1] + 0.9)).abs() < 1.1
                 && (proj.0.pos[2] - ppos[2]).abs() < 0.85
             {
-                if session.game_mode == GameMode::Survival {
-                    player.health = (player.health - 4.0).max(0.0);
+                if session.game_mode == GameMode::Survival && session.ui_mode == UiMode::Playing {
+                    let mut raw = if proj.0.kind == ProjectileKind::Fireball {
+                        4.0
+                    } else {
+                        3.5
+                    };
+                    if session.shield_blocking {
+                        raw *= 0.35;
+                        sfx_writer.write(PlaySfxMessage::global(SfxId::Hit));
+                    } else {
+                        sfx_writer.write(PlaySfxMessage::global(SfxId::PlayerHurt));
+                    }
+                    let roll = rng.next() as u32;
+                    let final_dmg = player.inventory.absorb_damage(raw, roll);
+                    player.health = (player.health - final_dmg).max(0.0);
+                    session.camera_shake = session.camera_shake.max(0.18);
                 }
                 remove = true;
             }
@@ -939,6 +1443,7 @@ fn update_projectiles(
                 let (min, max) = mob.0.aabb();
                 if ray_intersects_aabb(proj.0.pos, dir, 1.0, min, max).is_some() {
                     voxel_core::entities::apply_mob_hit(&mut mob.0, 7.0, dir);
+                    sfx_writer.write(PlaySfxMessage::at(SfxId::Hit, Vec3::from_array(proj.0.pos)));
                     remove = true;
                     break;
                 }
@@ -960,6 +1465,7 @@ fn update_projectiles(
                                 d.0.apply_hit(15.0);
                             }
                         }
+                        sfx_writer.write(PlaySfxMessage::at(SfxId::Explosion, Vec3::from_array(crystal.sim.pos)));
                         remove = true;
                         break;
                     }
@@ -970,6 +1476,7 @@ fn update_projectiles(
                     let (min, max) = d.0.aabb();
                     if ray_intersects_aabb(proj.0.pos, dir, 1.4, min, max).is_some() {
                         d.0.apply_hit(9.0);
+                        sfx_writer.write(PlaySfxMessage::at(SfxId::Hit, Vec3::from_array(proj.0.pos)));
                         remove = true;
                         break;
                     }
@@ -982,7 +1489,7 @@ fn update_projectiles(
             continue;
         }
         tf.translation = Vec3::from_array(proj.0.pos);
-        if proj.0.kind == ProjectileKind::Arrow {
+        if matches!(proj.0.kind, ProjectileKind::Arrow | ProjectileKind::EnemyArrow) {
             let v = Vec3::from_array(proj.0.vel).normalize_or_zero();
             if v.length_squared() > 0.01 {
                 tf.look_to(v, Vec3::Y);
@@ -993,6 +1500,46 @@ fn update_projectiles(
     }
 }
 
+fn update_xp_orbs(
+    mut commands: Commands,
+    time: Res<Time>,
+    world: Res<WorldResource>,
+    session: Res<GameSession>,
+    mut progress: ResMut<WorldProgress>,
+    player_q: Query<&Player>,
+    mut orbs_q: Query<(Entity, &mut XpOrbEntity, &mut Transform)>,
+    mut sfx_writer: MessageWriter<PlaySfxMessage>,
+) {
+    if session.screen != AppScreen::Playing {
+        return;
+    }
+    let Ok(player) = player_q.single() else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let ppos = player.body.pos;
+
+    for (ent, mut orb, mut tf) in &mut orbs_q {
+        if orb.0.age > ITEM_MAX_AGE {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        if step_xp_orb(&mut orb.0, ppos, &world.data, dt) {
+            let leveled = progress.grant_xp(orb.0.value);
+            if leveled {
+                sfx_writer.write(PlaySfxMessage::global(SfxId::LevelUp));
+            } else {
+                sfx_writer.write(PlaySfxMessage::global(SfxId::OrbPickup));
+            }
+            commands.entity(ent).despawn();
+            continue;
+        }
+        let bob = (orb.0.age * 4.5).sin() * 0.06;
+        tf.translation = Vec3::new(orb.0.pos[0], orb.0.pos[1] + bob, orb.0.pos[2]);
+        tf.rotation = Quat::from_rotation_y(orb.0.age * 3.5);
+    }
+}
+
 fn update_dropped_items(
     mut commands: Commands,
     time: Res<Time>,
@@ -1000,6 +1547,7 @@ fn update_dropped_items(
     session: Res<GameSession>,
     mut player_q: Query<&mut Player>,
     mut items_q: Query<(Entity, &mut DroppedItemEntity, &mut Transform)>,
+    mut sfx_writer: MessageWriter<PlaySfxMessage>,
 ) {
     if session.screen != AppScreen::Playing {
         return;
@@ -1021,6 +1569,7 @@ fn update_dropped_items(
                 .inventory
                 .add_item(item.0.stack.item, item.0.stack.count);
             if leftover == 0 {
+                sfx_writer.write(PlaySfxMessage::global(SfxId::OrbPickup));
                 commands.entity(ent).despawn();
                 continue;
             }

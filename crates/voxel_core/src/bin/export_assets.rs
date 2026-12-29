@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     let mut skins_out: Option<PathBuf> = None;
     let mut template_out: Option<PathBuf> = None;
     let mut ico_out: Option<PathBuf> = None;
+    let mut addon_out: Option<PathBuf> = None;
 
     while let Some(arg) = args.next() {
         let next = args.next();
@@ -27,9 +28,10 @@ fn main() -> ExitCode {
             "--export-skins-sheet" => skins_out = next.map(PathBuf::from),
             "--export-template-pack" => template_out = next.map(PathBuf::from),
             "--export-ico" => ico_out = next.map(PathBuf::from),
+            "--export-example-addon" => addon_out = next.map(PathBuf::from),
             "--help" | "-h" => {
                 println!(
-                    "Uso: export_assets [--export-atlas <png>] [--export-item-atlas <png>] [--export-skins-sheet <png>] [--export-template-pack <dir>] [--export-ico <ico>]"
+                    "Uso: export_assets [--export-atlas <png>] [--export-item-atlas <png>] [--export-skins-sheet <png>] [--export-template-pack <dir>] [--export-ico <ico>] [--export-example-addon <dir>]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -101,6 +103,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         println!("Ícono exportado: {}", path.display());
+    }
+
+    if let Some(dir) = addon_out {
+        match voxel_core::addons::write_example_addon(&dir) {
+            Ok(p) => println!("Add-On de ejemplo exportado: {}", p.display()),
+            Err(err) => {
+                eprintln!("Error exportando add-on de ejemplo: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
 
     ExitCode::SUCCESS

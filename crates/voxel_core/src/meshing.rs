@@ -7,7 +7,7 @@
 //! permitiendo repetición pixel-perfect dentro del atlas `16×16` mediante `voxel_atlas.wesl`.
 
 use crate::atlas::tile_origin_uv;
-use crate::block::{BlockId, BlockShape, RenderPass};
+use crate::block::{BlockId, BlockShape, RenderPass, shape_boxes};
 use crate::chunk::{BiomeId, VoxelWorldData};
 use crate::lighting::light_level_to_brightness;
 use crate::{CHUNK_SIZE, SECTION_SIZE, column_index, section_to_world_y};
@@ -711,6 +711,77 @@ pub fn mesh_section(snap: &SectionSnapshot) -> SectionMeshOutput {
                                 ]
                             });
                             buf.push_quad(positions, face.normal, uvs, [origin; 4], [col; 4], false);
+                        }
+                    }
+                    BlockShape::Boxes => {
+                        let Some(buf) = target_buffer(&mut out, def.render_pass) else {
+                            continue;
+                        };
+                        let fx = lx as f32;
+                        let fy = ly as f32;
+                        let fz = lz as f32;
+                        let (sl, bl) = snap.light(px, py, pz);
+                        let sky = light_level_to_brightness(sl);
+                        let blk = light_level_to_brightness(bl);
+                        let lr = (sky.max(blk * 1.05)).clamp(0.0, 1.0);
+                        let lg = (sky.max(blk * 0.88)).clamp(0.0, 1.0);
+                        let lb = (sky.max(blk * 0.66)).clamp(0.0, 1.0);
+                        // La escalera de mano se adosa a la pared sólida adyacente.
+                        let ladder_box;
+                        let boxes: &[[u8; 6]] = if block == BlockId::LADDER {
+                            let solid = |dx: i32, dz: i32| {
+                                snap.block((px as i32 + dx) as usize, py, (pz as i32 + dz) as usize)
+                                    .def()
+                                    .is_opaque
+                            };
+                            ladder_box = if solid(0, 1) {
+                                [0, 0, 15, 16, 16, 16]
+                            } else if solid(0, -1) {
+                                [0, 0, 0, 16, 16, 1]
+                            } else if solid(1, 0) {
+                                [15, 0, 0, 16, 16, 16]
+                            } else if solid(-1, 0) {
+                                [0, 0, 0, 1, 16, 16]
+                            } else {
+                                [0, 0, 15, 16, 16, 16]
+                            };
+                            std::slice::from_ref(&ladder_box)
+                        } else {
+                            shape_boxes(block)
+                        };
+                        for b in boxes {
+                            let (x0, y0, z0) = (b[0] as f32 / 16.0, b[1] as f32 / 16.0, b[2] as f32 / 16.0);
+                            let (x1, y1, z1) = (b[3] as f32 / 16.0, b[4] as f32 / 16.0, b[5] as f32 / 16.0);
+                            for (face_idx, face) in FACES.iter().enumerate() {
+                                let tile = if face.is_top {
+                                    def.tiles.top
+                                } else if face.is_bottom {
+                                    def.tiles.bottom
+                                } else {
+                                    def.tiles.side
+                                };
+                                let origin = tile_origin_uv(tile);
+                                let shade = face.shade;
+                                let col = [lr * shade, lg * shade, lb * shade, 1.0];
+                                let corners = unit_corners(face_idx);
+                                let mut positions = [[0.0f32; 3]; 4];
+                                let mut uvs = [[0.0f32; 2]; 4];
+                                for (i, c) in corners.iter().enumerate() {
+                                    let wx = if c[0] > 0.5 { x1 } else { x0 };
+                                    let wy = if c[1] > 0.5 { y1 } else { y0 };
+                                    let wz = if c[2] > 0.5 { z1 } else { z0 };
+                                    positions[i] = [fx + wx, fy + wy, fz + wz];
+                                    let (u, v) = if face.normal[0].abs() > 0.5 {
+                                        (wz, 1.0 - wy)
+                                    } else if face.normal[2].abs() > 0.5 {
+                                        (wx, 1.0 - wy)
+                                    } else {
+                                        (wx, wz)
+                                    };
+                                    uvs[i] = [u.clamp(0.0, 0.999), v.clamp(0.0, 0.999)];
+                                }
+                                buf.push_quad(positions, face.normal, uvs, [origin; 4], [col; 4], false);
+                            }
                         }
                     }
                     _ => {}

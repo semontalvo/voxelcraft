@@ -24,8 +24,8 @@ jobs:
       - name: Cache de Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Regenerar ícono .ico y plantilla 32×32
-        run: cargo run --release -p voxel_core --bin export_assets -- --export-ico installer/voxelcraft.ico --export-template-pack dist/staging/texture_packs/template
+      - name: Regenerar ícono .ico, plantilla 32×32 y Add-On de ejemplo
+        run: cargo run --release -p voxel_core --bin export_assets -- --export-ico installer/voxelcraft.ico --export-template-pack dist/staging/texture_packs/template --export-example-addon dist/staging/addons
 
       - name: Compilar release (Windows MSVC)
         run: cargo build --release -p voxel_game
@@ -34,6 +34,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/staging/texture_packs/template | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/staging/addons | Out-Null
           Copy-Item target/release/voxel_game.exe dist/staging/VoxelCraft.exe
           Copy-Item README.md dist/staging/README.md
           Copy-Item installer/VoxelCraft-Debug.bat dist/staging/VoxelCraft-Debug.bat
@@ -50,10 +51,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "makensis falló con código $LASTEXITCODE"
           }
-          New-Item -ItemType Directory -Force -Path dist/portable/VoxelCraft-1.0.0-Windows-Portable | Out-Null
-          Copy-Item -Recurse dist/staging/* dist/portable/VoxelCraft-1.0.0-Windows-Portable/
-          New-Item -ItemType File -Force -Path dist/portable/VoxelCraft-1.0.0-Windows-Portable/portable.flag | Out-Null
-          Compress-Archive -Path dist/portable/VoxelCraft-1.0.0-Windows-Portable -DestinationPath dist/VoxelCraft-1.0.0-Windows-Portable.zip -Force
+          New-Item -ItemType Directory -Force -Path dist/portable/VoxelCraft-2.0.0-Windows-Portable | Out-Null
+          Copy-Item -Recurse dist/staging/* dist/portable/VoxelCraft-2.0.0-Windows-Portable/
+          New-Item -ItemType File -Force -Path dist/portable/VoxelCraft-2.0.0-Windows-Portable/portable.flag | Out-Null
+          Compress-Archive -Path dist/portable/VoxelCraft-2.0.0-Windows-Portable -DestinationPath dist/VoxelCraft-2.0.0-Windows-Portable.zip -Force
 
       - name: Subir artefactos
         uses: actions/upload-artifact@v4

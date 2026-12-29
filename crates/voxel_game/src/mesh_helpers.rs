@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use voxel_core::atlas::tile_uv_rect;
 use voxel_core::block::BlockId;
 use voxel_core::inventory::ItemId;
-use voxel_core::item_atlas::{ITEM_ATLAS_COLS, item_sprite_index};
+use voxel_core::item_atlas::{ITEM_ATLAS_COLS, ITEM_ATLAS_PX, item_sprite_index};
 use voxel_core::mob_skins::SkinRegion;
 
 /// Crea una caja 3D centrada en `(0, 0, 0)` donde cada cara mapea limpiamente
@@ -133,7 +133,7 @@ pub fn build_item_quad_mesh(item: ItemId, size: f32) -> Mesh {
     let col = (idx as u32 % ITEM_ATLAS_COLS) as f32;
     let row = (idx as u32 / ITEM_ATLAS_COLS) as f32;
     let step = 1.0 / ITEM_ATLAS_COLS as f32;
-    let inset = 0.5 / 512.0;
+    let inset = 0.5 / ITEM_ATLAS_PX as f32;
     let u0 = col * step + inset;
     let v0 = row * step + inset;
     let u1 = (col + 1.0) * step - inset;

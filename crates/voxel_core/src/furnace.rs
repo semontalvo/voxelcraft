@@ -18,6 +18,8 @@ pub const fn smelt_output(input: ItemId) -> Option<ItemId> {
         ItemId::OAK_LOG | ItemId::BIRCH_LOG | ItemId::SPRUCE_LOG => Some(ItemId::CHARCOAL),
         ItemId::RAW_BEEF => Some(ItemId::COOKED_BEEF),
         ItemId::RAW_PORK => Some(ItemId::COOKED_PORK),
+        ItemId::RAW_MUTTON => Some(ItemId::COOKED_MUTTON),
+        ItemId::EMERALD_ORE => Some(ItemId::EMERALD),
         ItemId::NETHERRACK => Some(ItemId::BRICK),
         _ => None,
     }
@@ -31,7 +33,13 @@ pub const fn fuel_burn_ticks(fuel: ItemId) -> Option<u16> {
         | ItemId::BIRCH_PLANKS
         | ItemId::OAK_LOG
         | ItemId::BIRCH_LOG
-        | ItemId::SPRUCE_LOG => Some(300),
+        | ItemId::SPRUCE_LOG
+        | ItemId::CHEST
+        | ItemId::BOOKSHELF
+        | ItemId::LADDER
+        | ItemId::OAK_STAIRS => Some(300),
+        ItemId::OAK_DOOR_CLOSED | ItemId::SIGN => Some(200),
+        ItemId::OAK_SLAB => Some(150),
         ItemId::STICK => Some(100),
         ItemId::LAVA_BUCKET => Some(20_000),
         _ => None,

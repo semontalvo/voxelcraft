@@ -136,6 +136,21 @@ impl ItemId {
             | BlockId::TALL_GRASS
             | BlockId::DEAD_BUSH => None,
             BlockId::OAK_LEAVES => Some((Self::APPLE, 1)),
+            BlockId::OAK_DOOR_OPEN => Some((Self(BlockId::OAK_DOOR_CLOSED.0), 1)),
+            BlockId::LEVER_ON => Some((Self(BlockId::LEVER_OFF.0), 1)),
+            BlockId::STONE_BUTTON_ON => Some((Self(BlockId::STONE_BUTTON.0), 1)),
+            BlockId::PRESSURE_PLATE_ON => Some((Self(BlockId::PRESSURE_PLATE.0), 1)),
+            BlockId::REDSTONE_LAMP_ON => Some((Self(BlockId::REDSTONE_LAMP_OFF.0), 1)),
+            BlockId::REDSTONE_WIRE_OFF | BlockId::REDSTONE_WIRE_ON => Some((Self::REDSTONE, 1)),
+            BlockId::PISTON_EXTENDED => Some((Self(BlockId::PISTON.0), 1)),
+            BlockId::PISTON_HEAD | BlockId::MOB_SPAWNER => None,
+            BlockId::FARMLAND | BlockId::FARMLAND_WET => Some((Self::DIRT, 1)),
+            BlockId::WHEAT_0 | BlockId::WHEAT_1 => Some((Self::WHEAT_SEEDS, 1)),
+            BlockId::WHEAT_2 => Some((Self::WHEAT, 1)),
+            BlockId::CARROT_0 => Some((Self::CARROT, 1)),
+            BlockId::CARROT_1 => Some((Self::CARROT, 2)),
+            BlockId::EMERALD_ORE => Some((Self::EMERALD, 1)),
+            BlockId::BOOKSHELF => Some((Self::BOOK, 3)),
             _ => Some((Self(block.0), 1)),
         }
     }
@@ -221,7 +236,7 @@ impl ItemId {
                 id: self,
                 name: "Polvo de redstone",
                 max_stack: 64,
-                place_block: None,
+                place_block: Some(BlockId::REDSTONE_WIRE_OFF),
                 tool: None,
                 food_restore: None,
                 preview_color: [220, 42, 32, 255],
@@ -443,6 +458,7 @@ impl ItemId {
             Self::DIAMOND_AXE => tool_def(self, "Hacha de diamante", ToolKind::Axe, ToolTier::Diamond, 1561, [86, 236, 224, 255]),
             Self::DIAMOND_SHOVEL => tool_def(self, "Pala de diamante", ToolKind::Shovel, ToolTier::Diamond, 1561, [86, 236, 224, 255]),
             Self::DIAMOND_SWORD => tool_def(self, "Espada de diamante", ToolKind::Sword, ToolTier::Diamond, 1561, [86, 236, 224, 255]),
+            _ if crate::items_v2::item_def_v2(self).is_some() => crate::items_v2::item_def_v2(self).unwrap(),
             _ => ItemDef {
                 id: self,
                 name: "Objeto",
@@ -457,7 +473,7 @@ impl ItemId {
     }
 }
 
-const fn tool_def(
+pub(crate) const fn tool_def(
     id: ItemId,
     name: &'static str,
     kind: ToolKind,
@@ -528,6 +544,8 @@ pub struct ItemStack {
     pub item: ItemId,
     pub count: u8,
     pub durability: Option<u16>,
+    #[serde(default)]
+    pub enchants: crate::rpg::ItemEnchantments,
 }
 
 impl ItemStack {
@@ -537,6 +555,7 @@ impl ItemStack {
             item,
             count: count.min(item.def().max_stack),
             durability,
+            enchants: crate::rpg::ItemEnchantments::default(),
         }
     }
 }
@@ -544,6 +563,11 @@ impl ItemStack {
 /// Calcula el tiempo en segundos para romper un bloque según dureza y herramienta (Minecraft Wiki).
 /// Devuelve `None` si el bloque es irrompible en modo supervivencia.
 pub fn calculate_break_time(block: BlockId, held: Option<ItemId>, creative: bool) -> Option<f32> {
+    calculate_break_time_ex(block, held.map(|i| ItemStack::new(i, 1)).as_ref(), creative)
+}
+
+/// Igual que [`calculate_break_time`] pero considera encantamientos (Eficiencia) y tijeras.
+pub fn calculate_break_time_ex(block: BlockId, held: Option<&ItemStack>, creative: bool) -> Option<f32> {
     if creative {
         return Some(0.05);
     }
@@ -556,7 +580,7 @@ pub fn calculate_break_time(block: BlockId, held: Option<ItemId>, creative: bool
     }
 
     let (tool_kind, tool_tier) = held
-        .and_then(|i| i.def().tool)
+        .and_then(|i| i.item.def().tool)
         .map(|(k, t, _)| (k, t))
         .unwrap_or((ToolKind::None, ToolTier::Hand));
 
@@ -564,13 +588,43 @@ pub fn calculate_break_time(block: BlockId, held: Option<ItemId>, creative: bool
     let can_harvest = def.min_harvest_tier == ToolTier::Hand
         || (is_preferred && tool_tier >= def.min_harvest_tier);
 
-    let speed = if is_preferred {
-        tool_tier.speed_multiplier()
-    } else {
-        1.0
-    };
+    let mut speed = if is_preferred { tool_tier.speed_multiplier() } else { 1.0 };
+    if tool_kind == ToolKind::Shears
+        && matches!(
+            block,
+            BlockId::OAK_LEAVES | BlockId::BIRCH_LEAVES | BlockId::SPRUCE_LEAVES | BlockId::WOOL_WHITE
+        )
+    {
+        speed = 5.0;
+    }
+    if (is_preferred || tool_kind == ToolKind::Shears)
+        && let Some(st) = held
+        && st.enchants.efficiency > 0
+    {
+        speed += (st.enchants.efficiency as f32).powi(2) + 1.0;
+    }
     let penalty = if can_harvest { 1.5 } else { 5.0 };
     Some((def.hardness * penalty / speed).max(0.05))
+}
+
+/// Cantidad de drops con Fortuna (menas) y tijeras (hojas/lana).
+pub fn drop_for_block_ex(block: BlockId, held: Option<&ItemStack>, roll: u32) -> Option<(ItemId, u8)> {
+    let item = held.map(|s| s.item);
+    let shears = held.is_some_and(|s| s.item == ItemId::SHEARS);
+    if shears && matches!(block, BlockId::OAK_LEAVES | BlockId::BIRCH_LEAVES | BlockId::SPRUCE_LEAVES) {
+        return Some((ItemId(block.0), 1));
+    }
+    let (it, mut n) = ItemId::drop_for_block(block, item)?;
+    let fortune = held.map(|s| s.enchants.fortune as u32).unwrap_or(0);
+    if fortune > 0
+        && matches!(
+            block,
+            BlockId::COAL_ORE | BlockId::DIAMOND_ORE | BlockId::EMERALD_ORE | BlockId::REDSTONE_ORE
+        )
+    {
+        n = n.saturating_add((roll % (fortune + 1)) as u8 * n.max(1));
+    }
+    Some((it, n))
 }
 
 /// Inventario estilo Minecraft: 36 slots (`0..9` hotbar, `9..36` mochila) + rejilla de crafteo.
@@ -580,6 +634,12 @@ pub struct Inventory {
     pub selected_hotbar: usize,
     pub craft_grid: [Option<ItemStack>; 9],
     pub craft_size: usize,
+    /// Armadura equipada: casco, peto, pantalones, botas.
+    #[serde(default)]
+    pub armor: [Option<ItemStack>; 4],
+    /// Mano secundaria (escudo, antorchas...).
+    #[serde(default)]
+    pub offhand: Option<ItemStack>,
 }
 
 impl Default for Inventory {
@@ -595,6 +655,8 @@ impl Inventory {
             selected_hotbar: 0,
             craft_grid: [None; 9],
             craft_size: 2,
+            armor: [None; 4],
+            offhand: None,
         }
     }
 
@@ -875,7 +937,7 @@ impl Recipe {
 }
 
 /// Catálogo principal de 22 recetas esenciales de Minecraft.
-pub static RECIPES: &[Recipe] = &[
+pub static BASE_RECIPES: &[Recipe] = &[
     Recipe {
         name: "Tablones de roble ×4",
         output: ItemId::OAK_PLANKS,
@@ -1356,6 +1418,7 @@ pub fn click_item_slot(
                     item: s.item,
                     count: take,
                     durability: s.durability,
+                    enchants: s.enchants,
                 });
                 s.count -= take;
             } else {
@@ -1368,6 +1431,7 @@ pub fn click_item_slot(
                     item: c.item,
                     count: 1,
                     durability: c.durability,
+                    enchants: c.enchants,
                 });
                 c.count -= 1;
             } else {
@@ -1448,4 +1512,81 @@ pub const CREATIVE_CATALOG: &[ItemId] = &[
     ItemId::COOKED_PORK,
     ItemId::BREAD,
     ItemId::APPLE,
+    ItemId::CHEST,
+    ItemId::BED,
+    ItemId::OAK_DOOR_CLOSED,
+    ItemId::LADDER,
+    ItemId::OAK_SLAB,
+    ItemId::STONE_BRICK_SLAB,
+    ItemId::OAK_STAIRS,
+    ItemId::STONE_BRICK_STAIRS,
+    ItemId::SIGN,
+    ItemId::TNT,
+    ItemId::BOOKSHELF,
+    ItemId::WOOL_WHITE,
+    ItemId::ENCHANTING_TABLE,
+    ItemId::ANVIL,
+    ItemId::BREWING_STAND,
+    ItemId::EMERALD_ORE,
+    ItemId::REDSTONE,
+    ItemId::REDSTONE_TORCH,
+    ItemId::LEVER_OFF,
+    ItemId::STONE_BUTTON,
+    ItemId::PRESSURE_PLATE,
+    ItemId::REDSTONE_LAMP_OFF,
+    ItemId::PISTON,
+    ItemId::HOPPER,
+    ItemId::IRON_HOE,
+    ItemId::DIAMOND_HOE,
+    ItemId::SHEARS,
+    ItemId::SHIELD,
+    ItemId::COMPASS,
+    ItemId::WHEAT_SEEDS,
+    ItemId::WHEAT,
+    ItemId::CARROT,
+    ItemId::GOLDEN_CARROT,
+    ItemId::GOLDEN_APPLE,
+    ItemId::BONE,
+    ItemId::BONE_MEAL,
+    ItemId::BOOK,
+    ItemId::EMERALD,
+    ItemId::GUNPOWDER,
+    ItemId::STRING,
+    ItemId::LEATHER,
+    ItemId::GLASS_BOTTLE,
+    ItemId::POTION_HEALING,
+    ItemId::POTION_REGEN,
+    ItemId::POTION_SPEED,
+    ItemId::POTION_STRENGTH,
+    ItemId::POTION_FIRE_RES,
+    ItemId::POTION_NIGHT,
+    ItemId::LEATHER_HELMET,
+    ItemId::LEATHER_CHESTPLATE,
+    ItemId::LEATHER_LEGGINGS,
+    ItemId::LEATHER_BOOTS,
+    ItemId::IRON_HELMET,
+    ItemId::IRON_CHESTPLATE,
+    ItemId::IRON_LEGGINGS,
+    ItemId::IRON_BOOTS,
+    ItemId::DIAMOND_HELMET,
+    ItemId::DIAMOND_CHESTPLATE,
+    ItemId::DIAMOND_LEGGINGS,
+    ItemId::DIAMOND_BOOTS,
 ];
+
+static EXTRA_RECIPES: std::sync::OnceLock<Vec<Recipe>> = std::sync::OnceLock::new();
+
+/// Registra recetas adicionales (Add-Ons JSON). Debe llamarse antes del primer uso de `RECIPES`.
+pub fn install_extra_recipes(extra: Vec<Recipe>) {
+    let _ = EXTRA_RECIPES.set(extra);
+}
+
+/// Catálogo completo: recetas base + v2.0.0 + Add-Ons instalados.
+pub static RECIPES: std::sync::LazyLock<Vec<Recipe>> = std::sync::LazyLock::new(|| {
+    let mut v: Vec<Recipe> = BASE_RECIPES.to_vec();
+    v.extend_from_slice(crate::items_v2::RECIPES_V2);
+    if let Some(extra) = EXTRA_RECIPES.get() {
+        v.extend_from_slice(extra);
+    }
+    v
+});

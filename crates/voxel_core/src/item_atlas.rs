@@ -1,84 +1,132 @@
-//! Hoja de íconos **32×32** para inventario, hotbar, crafteo, horno y HUD (`512×512` RGBA8, 16×16 celdas).
+//! Hoja de íconos **32×32** para inventario, hotbar, crafteo, horno y HUD (`1024×1024` RGBA8, 32×32 celdas).
 //!
-//! - Índices `0..=63`: Bloques renderizados en **3D isométrico real** desde el atlas de bloques `32×32`
-//!   (o sprite plano centrado para flores, antorcha, fuego y arbusto muerto).
-//! - Índices `64..=127`: Sprites pixel-art `32×32` para materiales, comidas, cubos, proyectiles y herramientas.
-//! - Índices `200..=215`: Íconos HUD (corazones, muslos, burbujas, fuego, flecha y retrato del personaje).
+//! - Índices `0..=199`: Bloques renderizados en **3D isométrico real** desde el atlas de bloques `32×32`
+//!   (o sprite plano centrado para flores, antorcha, fuego, puertas, carteles y componentes planos).
+//! - Índices `200..=499`: Sprites pixel-art `32×32` para materiales, comidas, cubos, herramientas, pociones y armaduras.
+//! - Índices `600..=699`: Íconos HUD (corazones, muslos, armadura, burbujas, fuego, flecha, retrato, orbe XP).
 
 use crate::atlas::AtlasBuildResult;
 use crate::block::{BlockId, BlockShape, tiles};
 use crate::inventory::ItemId;
 
-pub const ITEM_ATLAS_COLS: u32 = 16;
+pub const ITEM_ATLAS_COLS: u32 = 32;
 pub const ITEM_TILE_PX: u32 = 32;
 pub const ITEM_ATLAS_PX: u32 = ITEM_ATLAS_COLS * ITEM_TILE_PX;
 
 /// Índices de íconos HUD/UI dentro del `item_atlas`.
 pub mod hud_icons {
-    pub const HEART_FULL: usize = 200;
-    pub const HEART_HALF: usize = 201;
-    pub const HEART_EMPTY: usize = 202;
-    pub const FOOD_FULL: usize = 203;
-    pub const FOOD_HALF: usize = 204;
-    pub const FOOD_EMPTY: usize = 205;
-    pub const BUBBLE_FULL: usize = 206;
-    pub const BUBBLE_POP: usize = 207;
-    pub const FLAME_EMPTY: usize = 208;
-    pub const FLAME_FULL: usize = 209;
-    pub const ARROW_EMPTY: usize = 210;
-    pub const ARROW_FULL: usize = 211;
-    pub const PLAYER_PORTRAIT: usize = 212;
+    pub const HEART_FULL: usize = 600;
+    pub const HEART_HALF: usize = 601;
+    pub const HEART_EMPTY: usize = 602;
+    pub const FOOD_FULL: usize = 603;
+    pub const FOOD_HALF: usize = 604;
+    pub const FOOD_EMPTY: usize = 605;
+    pub const BUBBLE_FULL: usize = 606;
+    pub const BUBBLE_POP: usize = 607;
+    pub const FLAME_EMPTY: usize = 608;
+    pub const FLAME_FULL: usize = 609;
+    pub const ARROW_EMPTY: usize = 610;
+    pub const ARROW_FULL: usize = 611;
+    pub const PLAYER_PORTRAIT: usize = 612;
+    pub const ARMOR_FULL: usize = 613;
+    pub const ARMOR_HALF: usize = 614;
+    pub const ARMOR_EMPTY: usize = 615;
+    pub const SHIELD_SLOT: usize = 616;
+    pub const XP_ORB: usize = 617;
 }
 
-/// Índices de sprites para ítems no-bloque (`64..=127`).
+/// Índices de sprites para ítems no-bloque (`200..=499`).
 pub mod item_sprites {
-    pub const STICK: usize = 64;
-    pub const COAL: usize = 65;
-    pub const CHARCOAL: usize = 66;
-    pub const RAW_IRON: usize = 67;
-    pub const IRON_INGOT: usize = 68;
-    pub const RAW_GOLD: usize = 69;
-    pub const GOLD_INGOT: usize = 70;
-    pub const DIAMOND: usize = 71;
-    pub const REDSTONE: usize = 72;
-    pub const BRICK: usize = 73;
-    pub const APPLE: usize = 74;
-    pub const BREAD: usize = 75;
-    pub const RAW_BEEF: usize = 76;
-    pub const COOKED_BEEF: usize = 77;
-    pub const RAW_PORK: usize = 78;
-    pub const COOKED_PORK: usize = 79;
-    pub const BUCKET: usize = 80;
-    pub const WATER_BUCKET: usize = 81;
-    pub const LAVA_BUCKET: usize = 82;
-    pub const FLINT: usize = 83;
-    pub const FLINT_AND_STEEL: usize = 84;
-    pub const VOID_PEARL: usize = 85;
-    pub const BLAZE_ROD: usize = 86;
-    pub const BLAZE_POWDER: usize = 87;
-    pub const VOID_EYE: usize = 88;
-    pub const BOW: usize = 89;
-    pub const ARROW: usize = 90;
+    pub const STICK: usize = 200;
+    pub const COAL: usize = 201;
+    pub const CHARCOAL: usize = 202;
+    pub const RAW_IRON: usize = 203;
+    pub const IRON_INGOT: usize = 204;
+    pub const RAW_GOLD: usize = 205;
+    pub const GOLD_INGOT: usize = 206;
+    pub const DIAMOND: usize = 207;
+    pub const REDSTONE: usize = 208;
+    pub const BRICK: usize = 209;
+    pub const APPLE: usize = 210;
+    pub const BREAD: usize = 211;
+    pub const RAW_BEEF: usize = 212;
+    pub const COOKED_BEEF: usize = 213;
+    pub const RAW_PORK: usize = 214;
+    pub const COOKED_PORK: usize = 215;
+    pub const BUCKET: usize = 216;
+    pub const WATER_BUCKET: usize = 217;
+    pub const LAVA_BUCKET: usize = 218;
+    pub const FLINT: usize = 219;
+    pub const FLINT_AND_STEEL: usize = 220;
+    pub const VOID_PEARL: usize = 221;
+    pub const BLAZE_ROD: usize = 222;
+    pub const BLAZE_POWDER: usize = 223;
+    pub const VOID_EYE: usize = 224;
+    pub const BOW: usize = 225;
+    pub const ARROW: usize = 226;
 
-    pub const WOOD_PICKAXE: usize = 96;
-    pub const WOOD_AXE: usize = 97;
-    pub const WOOD_SHOVEL: usize = 98;
-    pub const WOOD_SWORD: usize = 99;
-    pub const STONE_PICKAXE: usize = 100;
-    pub const STONE_AXE: usize = 101;
-    pub const STONE_SHOVEL: usize = 102;
-    pub const STONE_SWORD: usize = 103;
-    pub const IRON_PICKAXE: usize = 104;
-    pub const IRON_AXE: usize = 105;
-    pub const IRON_SHOVEL: usize = 106;
-    pub const IRON_SWORD: usize = 107;
-    pub const DIAMOND_PICKAXE: usize = 108;
-    pub const DIAMOND_AXE: usize = 109;
-    pub const DIAMOND_SHOVEL: usize = 110;
-    pub const DIAMOND_SWORD: usize = 111;
+    pub const WOOD_PICKAXE: usize = 232;
+    pub const WOOD_AXE: usize = 233;
+    pub const WOOD_SHOVEL: usize = 234;
+    pub const WOOD_SWORD: usize = 235;
+    pub const STONE_PICKAXE: usize = 236;
+    pub const STONE_AXE: usize = 237;
+    pub const STONE_SHOVEL: usize = 238;
+    pub const STONE_SWORD: usize = 239;
+    pub const IRON_PICKAXE: usize = 240;
+    pub const IRON_AXE: usize = 241;
+    pub const IRON_SHOVEL: usize = 242;
+    pub const IRON_SWORD: usize = 243;
+    pub const DIAMOND_PICKAXE: usize = 244;
+    pub const DIAMOND_AXE: usize = 245;
+    pub const DIAMOND_SHOVEL: usize = 246;
+    pub const DIAMOND_SWORD: usize = 247;
+
+    // v2.0.0 sprites
+    pub const WOOD_HOE: usize = 248;
+    pub const STONE_HOE: usize = 249;
+    pub const IRON_HOE: usize = 250;
+    pub const DIAMOND_HOE: usize = 251;
+    pub const GUNPOWDER: usize = 252;
+    pub const STRING: usize = 253;
+    pub const LEATHER: usize = 254;
+    pub const BONE: usize = 255;
+    pub const BONE_MEAL: usize = 256;
+    pub const BOOK: usize = 257;
+    pub const EMERALD: usize = 258;
+    pub const WHEAT: usize = 259;
+    pub const WHEAT_SEEDS: usize = 260;
+    pub const CARROT: usize = 261;
+    pub const GOLDEN_CARROT: usize = 262;
+    pub const GOLDEN_APPLE: usize = 263;
+    pub const RAW_MUTTON: usize = 264;
+    pub const COOKED_MUTTON: usize = 265;
+    pub const ROTTEN_FLESH: usize = 266;
+    pub const GLASS_BOTTLE: usize = 267;
+    pub const POTION_HEALING: usize = 268;
+    pub const POTION_REGEN: usize = 269;
+    pub const POTION_SPEED: usize = 270;
+    pub const POTION_STRENGTH: usize = 271;
+    pub const POTION_FIRE_RES: usize = 272;
+    pub const POTION_NIGHT: usize = 273;
+    pub const COMPASS: usize = 274;
+    pub const SHIELD: usize = 275;
+    pub const SHEARS: usize = 276;
+    pub const LEATHER_HELMET: usize = 280;
+    pub const LEATHER_CHESTPLATE: usize = 281;
+    pub const LEATHER_LEGGINGS: usize = 282;
+    pub const LEATHER_BOOTS: usize = 283;
+    pub const IRON_HELMET: usize = 284;
+    pub const IRON_CHESTPLATE: usize = 285;
+    pub const IRON_LEGGINGS: usize = 286;
+    pub const IRON_BOOTS: usize = 287;
+    pub const DIAMOND_HELMET: usize = 288;
+    pub const DIAMOND_CHESTPLATE: usize = 289;
+    pub const DIAMOND_LEGGINGS: usize = 290;
+    pub const DIAMOND_BOOTS: usize = 291;
 }
 
-/// Devuelve el índice de celda (`0..256`) en la hoja `item_atlas` para un `ItemId`.
+/// Devuelve el índice de celda (`0..1024`) en la hoja `item_atlas` para un `ItemId`.
 pub fn item_sprite_index(item: ItemId) -> usize {
     if (item.0 as usize) < crate::block::BLOCK_COUNT && item.0 > 0 {
         return item.0 as usize;
@@ -127,6 +175,47 @@ pub fn item_sprite_index(item: ItemId) -> usize {
         ItemId::DIAMOND_AXE => item_sprites::DIAMOND_AXE,
         ItemId::DIAMOND_SHOVEL => item_sprites::DIAMOND_SHOVEL,
         ItemId::DIAMOND_SWORD => item_sprites::DIAMOND_SWORD,
+        ItemId::WOOD_HOE => item_sprites::WOOD_HOE,
+        ItemId::STONE_HOE => item_sprites::STONE_HOE,
+        ItemId::IRON_HOE => item_sprites::IRON_HOE,
+        ItemId::DIAMOND_HOE => item_sprites::DIAMOND_HOE,
+        ItemId::GUNPOWDER => item_sprites::GUNPOWDER,
+        ItemId::STRING => item_sprites::STRING,
+        ItemId::LEATHER => item_sprites::LEATHER,
+        ItemId::BONE => item_sprites::BONE,
+        ItemId::BONE_MEAL => item_sprites::BONE_MEAL,
+        ItemId::BOOK => item_sprites::BOOK,
+        ItemId::EMERALD => item_sprites::EMERALD,
+        ItemId::WHEAT => item_sprites::WHEAT,
+        ItemId::WHEAT_SEEDS => item_sprites::WHEAT_SEEDS,
+        ItemId::CARROT => item_sprites::CARROT,
+        ItemId::GOLDEN_CARROT => item_sprites::GOLDEN_CARROT,
+        ItemId::GOLDEN_APPLE => item_sprites::GOLDEN_APPLE,
+        ItemId::RAW_MUTTON => item_sprites::RAW_MUTTON,
+        ItemId::COOKED_MUTTON => item_sprites::COOKED_MUTTON,
+        ItemId::ROTTEN_FLESH => item_sprites::ROTTEN_FLESH,
+        ItemId::GLASS_BOTTLE => item_sprites::GLASS_BOTTLE,
+        ItemId::POTION_HEALING => item_sprites::POTION_HEALING,
+        ItemId::POTION_REGEN => item_sprites::POTION_REGEN,
+        ItemId::POTION_SPEED => item_sprites::POTION_SPEED,
+        ItemId::POTION_STRENGTH => item_sprites::POTION_STRENGTH,
+        ItemId::POTION_FIRE_RES => item_sprites::POTION_FIRE_RES,
+        ItemId::POTION_NIGHT => item_sprites::POTION_NIGHT,
+        ItemId::COMPASS => item_sprites::COMPASS,
+        ItemId::SHIELD => item_sprites::SHIELD,
+        ItemId::SHEARS => item_sprites::SHEARS,
+        ItemId::LEATHER_HELMET => item_sprites::LEATHER_HELMET,
+        ItemId::LEATHER_CHESTPLATE => item_sprites::LEATHER_CHESTPLATE,
+        ItemId::LEATHER_LEGGINGS => item_sprites::LEATHER_LEGGINGS,
+        ItemId::LEATHER_BOOTS => item_sprites::LEATHER_BOOTS,
+        ItemId::IRON_HELMET => item_sprites::IRON_HELMET,
+        ItemId::IRON_CHESTPLATE => item_sprites::IRON_CHESTPLATE,
+        ItemId::IRON_LEGGINGS => item_sprites::IRON_LEGGINGS,
+        ItemId::IRON_BOOTS => item_sprites::IRON_BOOTS,
+        ItemId::DIAMOND_HELMET => item_sprites::DIAMOND_HELMET,
+        ItemId::DIAMOND_CHESTPLATE => item_sprites::DIAMOND_CHESTPLATE,
+        ItemId::DIAMOND_LEGGINGS => item_sprites::DIAMOND_LEGGINGS,
+        ItemId::DIAMOND_BOOTS => item_sprites::DIAMOND_BOOTS,
         _ => 1,
     }
 }
@@ -137,7 +226,7 @@ fn clamp_u8(v: f32) -> u8 {
 }
 
 #[inline]
-fn set_cell_px(rgba: &mut [u8], cell: usize, x: u32, y: u32, c: [u8; 4]) {
+pub(crate) fn set_cell_px(rgba: &mut [u8], cell: usize, x: u32, y: u32, c: [u8; 4]) {
     if x >= ITEM_TILE_PX || y >= ITEM_TILE_PX {
         return;
     }
@@ -155,7 +244,7 @@ fn get_cell_px(rgba: &[u8], cell: usize, x: u32, y: u32) -> [u8; 4] {
     [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
 }
 
-fn outline_cell(rgba: &mut [u8], cell: usize, color: [u8; 4]) {
+pub(crate) fn outline_cell(rgba: &mut [u8], cell: usize, color: [u8; 4]) {
     let mut copy = [[0u8; 4]; 32 * 32];
     for y in 0..32 {
         for x in 0..32 {
@@ -206,7 +295,18 @@ fn render_isometric_block(rgba: &mut [u8], cell: usize, block_atlas: &AtlasBuild
         outline_cell(rgba, cell, [28, 18, 12, 230]);
         return;
     }
-    if def.shape == BlockShape::Cross {
+    if def.shape == BlockShape::Cross
+        || matches!(
+            block,
+            BlockId::LADDER
+                | BlockId::OAK_DOOR_CLOSED
+                | BlockId::SIGN
+                | BlockId::REDSTONE_WIRE_OFF
+                | BlockId::LEVER_OFF
+                | BlockId::BREWING_STAND
+                | BlockId::HOPPER
+        )
+    {
         // Sprite plano centrado
         for y in 0..32 {
             for x in 0..32 {
@@ -310,7 +410,7 @@ fn render_isometric_block(rgba: &mut [u8], cell: usize, block_atlas: &AtlasBuild
     outline_cell(rgba, cell, [22, 20, 26, 220]);
 }
 
-fn fill_ellipse(
+pub(crate) fn fill_ellipse(
     rgba: &mut [u8],
     cell: usize,
     cx: f32,
@@ -340,7 +440,7 @@ fn fill_ellipse(
     }
 }
 
-fn draw_line(rgba: &mut [u8], cell: usize, x0: i32, y0: i32, x1: i32, y1: i32, thick: i32, c: [u8; 4]) {
+pub(crate) fn draw_line(rgba: &mut [u8], cell: usize, x0: i32, y0: i32, x1: i32, y1: i32, thick: i32, c: [u8; 4]) {
     let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
@@ -375,10 +475,10 @@ fn draw_ingot(rgba: &mut [u8], cell: usize, hi: [u8; 4], mid: [u8; 4], lo: [u8; 
     outline_cell(rgba, cell, [24, 22, 26, 255]);
 }
 
-fn draw_tool(
+pub(crate) fn draw_tool(
     rgba: &mut [u8],
     cell: usize,
-    kind: u8, // 0=pickaxe, 1=axe, 2=shovel, 3=sword
+    kind: u8, // 0=pickaxe, 1=axe, 2=shovel, 3=sword, 4=hoe
     hi: [u8; 4],
     mid: [u8; 4],
     lo: [u8; 4],
@@ -419,6 +519,12 @@ fn draw_tool(
         2 => {
             // Pala ovalada
             fill_ellipse(rgba, cell, 22.0, 9.0, 5.2, 5.8, hi, mid, lo);
+        }
+        4 => {
+            // Azada: hoja curvada hacia un solo lado
+            draw_line(rgba, cell, 14, 7, 23, 10, 2, mid);
+            draw_line(rgba, cell, 13, 6, 22, 9, 0, hi);
+            draw_line(rgba, cell, 19, 10, 24, 15, 1, lo);
         }
         _ => {
             // Espada: hoja brillante + guarda cruzada + pomo
@@ -664,10 +770,10 @@ pub fn build_item_ui_atlas(block_atlas: &AtlasBuildResult) -> AtlasBuildResult {
 
     // 3. Herramientas por material
     let tiers: [(usize, [u8; 4], [u8; 4], [u8; 4]); 4] = [
-        (96, [188, 146, 86, 255], [150, 110, 62, 255], [104, 72, 38, 255]), // Madera
-        (100, [184, 186, 192, 255], [138, 140, 146, 255], [88, 90, 96, 255]), // Piedra
-        (104, [250, 252, 255, 255], [208, 214, 226, 255], [134, 142, 156, 255]), // Hierro
-        (108, [188, 255, 250, 255], [76, 234, 228, 255], [26, 156, 168, 255]), // Diamante
+        (232, [188, 146, 86, 255], [150, 110, 62, 255], [104, 72, 38, 255]), // Madera
+        (236, [184, 186, 192, 255], [138, 140, 146, 255], [88, 90, 96, 255]), // Piedra
+        (240, [250, 252, 255, 255], [208, 214, 226, 255], [134, 142, 156, 255]), // Hierro
+        (244, [188, 255, 250, 255], [76, 234, 228, 255], [26, 156, 168, 255]), // Diamante
     ];
     for (base, hi, mid, lo) in tiers {
         for kind in 0..4u8 {
@@ -753,6 +859,9 @@ pub fn build_item_ui_atlas(block_atlas: &AtlasBuildResult) -> AtlasBuildResult {
         }
     }
     outline_cell(&mut rgba, hud_icons::PLAYER_PORTRAIT, [26, 20, 18, 255]);
+
+    // 5. Sprites e íconos HUD de v2.0.0
+    crate::item_atlas_v2::draw_v2_items_and_hud(&mut rgba);
 
     let _ = tiles::GRASS_TOP;
     AtlasBuildResult {

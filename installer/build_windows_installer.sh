@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="1.0.0"
+VERSION="2.0.0"
 TARGET="x86_64-pc-windows-gnu"
 EXE_SRC="$ROOT/target/$TARGET/release/voxel_game.exe"
 STAGING="$ROOT/dist/staging"
@@ -14,7 +14,7 @@ cargo build --release --target "$TARGET" -p voxel_game
 
 echo "==> 2/5 Preparando carpeta staging..."
 rm -rf "$STAGING" "$PORTABLE_STAGE"
-mkdir -p "$STAGING/texture_packs/template" "$ROOT/dist"
+mkdir -p "$STAGING/texture_packs/template" "$STAGING/addons" "$ROOT/dist"
 
 cp "$EXE_SRC" "$STAGING/VoxelCraft.exe"
 cp "$ROOT/README.md" "$STAGING/README.md"
@@ -33,8 +33,8 @@ for runtime_dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
     fi
 done
 
-echo "==> 4/5 Exportando plantilla de Texture Pack 32×32..."
-cargo run --release -p voxel_core --bin export_assets -- --export-template-pack "$STAGING/texture_packs/template" --export-ico "$ROOT/installer/voxelcraft.ico"
+echo "==> 4/5 Exportando plantilla de Texture Pack 32×32 y Add-On de ejemplo..."
+cargo run --release -p voxel_core --bin export_assets -- --export-template-pack "$STAGING/texture_packs/template" --export-ico "$ROOT/installer/voxelcraft.ico" --export-example-addon "$STAGING/addons"
 
 echo "==> 5/5 Generando instalador NSIS y ZIP portable..."
 makensis -V2 "$ROOT/installer/voxelcraft.nsi"

@@ -220,6 +220,15 @@ fn handle_start_world(
         progress.play_time_secs = meta.play_time_secs;
         progress.visited_nether = meta.visited_nether;
         progress.visited_end = meta.visited_end;
+        progress.chests = meta.chests;
+        progress.signs = meta.signs;
+        progress.respawn_pos = meta.respawn_pos;
+        progress.last_death_pos = meta.last_death_pos;
+        progress.xp_level = meta.xp_level;
+        progress.xp_points = meta.xp_points;
+        progress.unlocked_advancements = meta.unlocked_advancements;
+        progress.block_edit_log = meta.block_edit_log;
+        session.weather = meta.weather;
 
         clock.ticks = meta.ticks;
         session.game_mode = if meta.creative_mode {
@@ -256,7 +265,9 @@ fn handle_start_world(
             play_time_secs: 0.0,
             visited_nether: false,
             visited_end: false,
+            ..Default::default()
         };
+        session.weather = voxel_core::commands::WeatherKind::Clear;
         clock.ticks = 1000;
         session.game_mode = if msg.creative_mode {
             GameMode::Creative

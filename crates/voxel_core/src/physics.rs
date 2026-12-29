@@ -1,5 +1,6 @@
 //! Física AABB estilo Minecraft y raycasting voxel 3D DDA (Amanatides & Woo).
 
+use crate::block::{BlockShape, is_climbable, shape_boxes};
 use crate::chunk::VoxelWorldData;
 
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
@@ -26,6 +27,8 @@ pub struct PlayerBody {
     pub sneaking: bool,
     pub sprinting: bool,
     pub fall_distance: f32,
+    /// `true` mientras el jugador trepa una escalera de mano.
+    pub on_ladder: bool,
 }
 
 impl Default for PlayerBody {
@@ -40,6 +43,7 @@ impl Default for PlayerBody {
             sneaking: false,
             sprinting: false,
             fall_distance: 0.0,
+            on_ladder: false,
         }
     }
 }
@@ -92,7 +96,9 @@ pub fn aabb_intersects_block(player_pos: [f32; 3], block_pos: [i32; 3]) -> bool 
         && min_z < bz + 1.0
 }
 
-fn overlaps_solid(pos: [f32; 3], world: &VoxelWorldData) -> bool {
+/// Extensión vertical `(techo_mínimo, suelo_máximo)` de las cajas sólidas que solapan al jugador en `pos`.
+/// Devuelve `(min_bottom, max_top)` en coordenadas de mundo, o `None` si no hay colisión.
+fn collision_extent(pos: [f32; 3], world: &VoxelWorldData) -> Option<(f32, f32)> {
     const EPS: f32 = 1e-4;
     let min_x = (pos[0] - PLAYER_HALF_WIDTH + EPS).floor() as i32;
     let max_x = (pos[0] + PLAYER_HALF_WIDTH - EPS).floor() as i32;
@@ -101,16 +107,67 @@ fn overlaps_solid(pos: [f32; 3], world: &VoxelWorldData) -> bool {
     let min_z = (pos[2] - PLAYER_HALF_WIDTH + EPS).floor() as i32;
     let max_z = (pos[2] + PLAYER_HALF_WIDTH - EPS).floor() as i32;
 
+    let p_min = [pos[0] - PLAYER_HALF_WIDTH, pos[1], pos[2] - PLAYER_HALF_WIDTH];
+    let p_max = [pos[0] + PLAYER_HALF_WIDTH, pos[1] + PLAYER_HEIGHT, pos[2] + PLAYER_HALF_WIDTH];
+    let mut result: Option<(f32, f32)> = None;
+    let mut add = |bottom: f32, top: f32| {
+        result = Some(match result {
+            Some((b, t)) => (b.min(bottom), t.max(top)),
+            None => (bottom, top),
+        });
+    };
+
     for y in min_y..=max_y {
         for z in min_z..=max_z {
             for x in min_x..=max_x {
-                if world.get_block(x, y, z).def().is_solid {
-                    return true;
+                let b = world.get_block(x, y, z);
+                let def = b.def();
+                if !def.is_solid {
+                    continue;
+                }
+                if def.shape != BlockShape::Boxes {
+                    add(y as f32, y as f32 + 1.0);
+                    continue;
+                }
+                for bx in shape_boxes(b) {
+                    let x0 = x as f32 + bx[0] as f32 / 16.0;
+                    let y0 = y as f32 + bx[1] as f32 / 16.0;
+                    let z0 = z as f32 + bx[2] as f32 / 16.0;
+                    let x1 = x as f32 + bx[3] as f32 / 16.0;
+                    let y1 = y as f32 + bx[4] as f32 / 16.0;
+                    let z1 = z as f32 + bx[5] as f32 / 16.0;
+                    if p_max[0] - EPS > x0
+                        && p_min[0] + EPS < x1
+                        && p_max[1] - EPS > y0
+                        && p_min[1] + EPS < y1
+                        && p_max[2] - EPS > z0
+                        && p_min[2] + EPS < z1
+                    {
+                        add(y0, y1);
+                    }
                 }
             }
         }
     }
-    false
+    result
+}
+
+#[inline]
+fn overlaps_solid(pos: [f32; 3], world: &VoxelWorldData) -> bool {
+    collision_extent(pos, world).is_some()
+}
+
+/// Intenta subir un escalón (≤ 0.6 bloques) cuando el movimiento horizontal choca; devuelve la nueva `y`.
+fn try_step_up(next: [f32; 3], world: &VoxelWorldData) -> Option<f32> {
+    let (_, top) = collision_extent(next, world)?;
+    let lift = top - next[1];
+    if lift > 0.0 && lift <= 0.6 {
+        let raised = [next[0], top + 1e-3, next[2]];
+        if !overlaps_solid(raised, world) {
+            return Some(raised[1]);
+        }
+    }
+    None
 }
 
 fn has_ground_below(pos: [f32; 3], world: &VoxelWorldData) -> bool {
@@ -154,6 +211,17 @@ pub fn step_player_physics(
         eye[1].floor() as i32,
         eye[2].floor() as i32,
     );
+    let ladder_low = world.get_block(
+        body.pos[0].floor() as i32,
+        (body.pos[1] + 0.08).floor() as i32,
+        body.pos[2].floor() as i32,
+    );
+    let ladder_high = world.get_block(
+        body.pos[0].floor() as i32,
+        (body.pos[1] + 0.9).floor() as i32,
+        body.pos[2].floor() as i32,
+    );
+    body.on_ladder = (is_climbable(ladder_low) || is_climbable(ladder_high)) && !body.flying;
     body.in_water = feet_block.def().is_fluid;
     body.eye_in_water = eye_block.def().is_fluid;
 
@@ -202,6 +270,15 @@ pub fn step_player_physics(
         }
         body.vel[1] += (vy - body.vel[1]) * (12.0 * dt).clamp(0.0, 1.0);
         body.fall_distance = 0.0;
+    } else if body.on_ladder {
+        body.vel[1] = if input.jump {
+            3.4
+        } else if input.sneak {
+            0.0
+        } else {
+            -2.2
+        };
+        body.fall_distance = 0.0;
     } else if body.in_water {
         body.vel[1] -= (GRAVITY * 0.25) * dt;
         body.vel[1] *= (1.0 - 3.5 * dt).max(0.0);
@@ -227,8 +304,12 @@ pub fn step_player_physics(
     let mut next_x = body.pos;
     next_x[0] += body.vel[0] * dt;
     if overlaps_solid(next_x, world) {
-        // Sube hasta chocar con la cara X sin atravesar.
-        body.vel[0] = 0.0;
+        if let (true, false, Some(ny)) = (was_on_ground, body.flying, try_step_up(next_x, world)) {
+            body.pos[0] = next_x[0];
+            body.pos[1] = ny;
+        } else {
+            body.vel[0] = 0.0;
+        }
     } else if was_on_ground && body.sneaking && !body.flying && !has_ground_below(next_x, world) {
         body.vel[0] = 0.0;
     } else {
@@ -239,7 +320,12 @@ pub fn step_player_physics(
     let mut next_z = body.pos;
     next_z[2] += body.vel[2] * dt;
     if overlaps_solid(next_z, world) {
-        body.vel[2] = 0.0;
+        if let (true, false, Some(ny)) = (was_on_ground, body.flying, try_step_up(next_z, world)) {
+            body.pos[2] = next_z[2];
+            body.pos[1] = ny;
+        } else {
+            body.vel[2] = 0.0;
+        }
     } else if was_on_ground && body.sneaking && !body.flying && !has_ground_below(next_z, world) {
         body.vel[2] = 0.0;
     } else {
@@ -249,11 +335,10 @@ pub fn step_player_physics(
     // --- Resolución eje Y ---
     let mut next_y = body.pos;
     next_y[1] += body.vel[1] * dt;
-    if overlaps_solid(next_y, world) {
+    if let Some((min_bottom, max_top)) = collision_extent(next_y, world) {
         if body.vel[1] < 0.0 {
-            // Ajusta exactamente sobre la cara superior del bloque debajo.
-            let landed_block_y = next_y[1].floor() as i32;
-            body.pos[1] = (landed_block_y + 1) as f32;
+            // Ajusta exactamente sobre la cara superior de la caja sólida más alta debajo.
+            body.pos[1] = max_top;
             if body.fall_distance > 3.0 && !body.in_water && !body.flying {
                 fall_damage = (body.fall_distance - 3.0).floor();
             }
@@ -261,8 +346,7 @@ pub fn step_player_physics(
             body.on_ground = true;
         } else if body.vel[1] > 0.0 {
             // Tope con el techo.
-            let ceil_y = (next_y[1] + PLAYER_HEIGHT).floor() as i32;
-            body.pos[1] = ceil_y as f32 - PLAYER_HEIGHT - 1e-4;
+            body.pos[1] = min_bottom - PLAYER_HEIGHT - 1e-4;
         }
         body.vel[1] = 0.0;
     } else {

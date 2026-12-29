@@ -7,7 +7,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-version = "1.0.0"
+version = "2.0.0"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
@@ -37,6 +37,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_input_focus",
     "bevy_picking",
     "ui_picking",
+    "bevy_audio",
+    "wav",
     "keyboard",
     "mouse",
     "png",

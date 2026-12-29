@@ -105,6 +105,12 @@ pub enum MobKind {
     Slime,
     VoidStalker,
     BlazeSpirit,
+    Creeper,
+    Skeleton,
+    Spider,
+    Sheep,
+    Wolf,
+    Villager,
 }
 
 impl MobKind {
@@ -116,13 +122,22 @@ impl MobKind {
             Self::Slime => "Slime",
             Self::VoidStalker => "Acechador del Vacío",
             Self::BlazeSpirit => "Espíritu Ígneo",
+            Self::Creeper => "Creeper",
+            Self::Skeleton => "Esqueleto",
+            Self::Spider => "Araña",
+            Self::Sheep => "Oveja",
+            Self::Wolf => "Lobo",
+            Self::Villager => "Aldeano",
         }
     }
 
     pub const fn max_health(self) -> f32 {
         match self {
             Self::Pig | Self::Cow => 10.0,
-            Self::Zombie => 20.0,
+            Self::Sheep | Self::Wolf => 8.0,
+            Self::Villager => 20.0,
+            Self::Zombie | Self::Creeper | Self::Skeleton => 20.0,
+            Self::Spider => 16.0,
             Self::Slime => 12.0,
             Self::VoidStalker => 30.0,
             Self::BlazeSpirit => 24.0,
@@ -131,8 +146,10 @@ impl MobKind {
 
     pub const fn half_width(self) -> f32 {
         match self {
-            Self::Pig | Self::Cow => 0.45,
-            Self::Zombie | Self::BlazeSpirit => 0.35,
+            Self::Pig | Self::Cow | Self::Sheep => 0.45,
+            Self::Wolf => 0.35,
+            Self::Spider => 0.65,
+            Self::Zombie | Self::BlazeSpirit | Self::Creeper | Self::Skeleton | Self::Villager => 0.35,
             Self::VoidStalker => 0.32,
             Self::Slime => 0.48,
         }
@@ -141,8 +158,11 @@ impl MobKind {
     pub const fn height(self) -> f32 {
         match self {
             Self::Pig => 0.9,
+            Self::Sheep => 1.25,
+            Self::Wolf => 0.85,
+            Self::Spider => 0.9,
             Self::Cow => 1.35,
-            Self::Zombie => 1.85,
+            Self::Zombie | Self::Creeper | Self::Skeleton | Self::Villager => 1.85,
             Self::Slime => 0.95,
             Self::VoidStalker => 2.75,
             Self::BlazeSpirit => 1.75,
@@ -152,8 +172,13 @@ impl MobKind {
     pub const fn move_speed(self) -> f32 {
         match self {
             Self::Pig => 2.1,
-            Self::Cow => 1.9,
+            Self::Cow | Self::Sheep => 1.9,
+            Self::Villager => 2.0,
+            Self::Wolf => 3.5,
             Self::Zombie => 2.65,
+            Self::Creeper => 2.55,
+            Self::Skeleton => 2.6,
+            Self::Spider => 3.6,
             Self::Slime => 2.2,
             Self::VoidStalker => 3.6,
             Self::BlazeSpirit => 2.4,
@@ -163,40 +188,86 @@ impl MobKind {
     pub const fn is_hostile(self) -> bool {
         matches!(
             self,
-            Self::Zombie | Self::Slime | Self::VoidStalker | Self::BlazeSpirit
+            Self::Zombie
+                | Self::Slime
+                | Self::VoidStalker
+                | Self::BlazeSpirit
+                | Self::Creeper
+                | Self::Skeleton
+                | Self::Spider
         )
     }
 
     pub const fn attack_damage(self) -> f32 {
         match self {
             Self::Zombie => 3.0,
-            Self::Slime => 2.0,
+            Self::Slime | Self::Spider => 2.0,
+            Self::Skeleton => 3.0,
             Self::VoidStalker => 5.0,
             Self::BlazeSpirit => 4.0,
+            Self::Wolf => 4.0,
             _ => 0.0,
         }
     }
 
     pub const fn burns_in_sun(self) -> bool {
-        matches!(self, Self::Zombie)
+        matches!(self, Self::Zombie | Self::Skeleton)
+    }
+
+    pub const fn xp_reward(self) -> u32 {
+        match self {
+            Self::Pig | Self::Cow | Self::Sheep => 2,
+            Self::Zombie | Self::Creeper | Self::Skeleton | Self::Spider | Self::Slime => 5,
+            Self::VoidStalker | Self::BlazeSpirit => 10,
+            Self::Wolf | Self::Villager => 0,
+        }
     }
 
     pub fn drop_table(self, seed: u64) -> Vec<ItemStack> {
         match self {
             Self::Pig => vec![ItemStack::new(ItemId::RAW_PORK, 1 + (seed % 2) as u8)],
-            Self::Cow => vec![ItemStack::new(ItemId::RAW_BEEF, 1 + (seed % 3) as u8)],
-            Self::Zombie => {
-                if seed.is_multiple_of(3) {
-                    vec![ItemStack::new(ItemId::RAW_IRON, 1)]
-                } else {
-                    vec![ItemStack::new(ItemId::COAL, 1)]
-                }
-            }
+            Self::Cow => vec![
+                ItemStack::new(ItemId::RAW_BEEF, 1 + (seed % 3) as u8),
+                ItemStack::new(ItemId::LEATHER, 1 + (seed % 2) as u8),
+            ],
+            Self::Sheep => vec![
+                ItemStack::new(ItemId::RAW_MUTTON, 1 + (seed % 2) as u8),
+                ItemStack::new(ItemId::WOOL_WHITE, 1),
+            ],
+            Self::Zombie => vec![if seed.is_multiple_of(3) {
+                ItemStack::new(ItemId::RAW_IRON, 1)
+            } else {
+                ItemStack::new(ItemId::ROTTEN_FLESH, 1 + (seed % 2) as u8)
+            }],
+            Self::Creeper => vec![ItemStack::new(ItemId::GUNPOWDER, 1 + (seed % 2) as u8)],
+            Self::Skeleton => vec![
+                ItemStack::new(ItemId::BONE, 1 + (seed % 2) as u8),
+                ItemStack::new(ItemId::ARROW, 1 + (seed % 3) as u8),
+            ],
+            Self::Spider => vec![ItemStack::new(ItemId::STRING, 1 + (seed % 2) as u8)],
             Self::Slime => vec![ItemStack::new(ItemId::CLAY, 1 + (seed % 2) as u8)],
             Self::VoidStalker => vec![ItemStack::new(ItemId::VOID_PEARL, 1 + (seed % 2) as u8)],
             Self::BlazeSpirit => vec![ItemStack::new(ItemId::BLAZE_ROD, 1 + (seed % 2) as u8)],
+            Self::Wolf | Self::Villager => Vec::new(),
         }
     }
+}
+
+/// Eventos secundarios emitidos por la IA de un mob en un paso.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum MobAction {
+    None,
+    /// Explosión de Creeper al agotar la mecha.
+    Explode { pos: [f32; 3], radius: f32 },
+    /// Disparo de flecha enemiga (Esqueleto).
+    ShootArrow { origin: [f32; 3], vel: [f32; 3] },
+}
+
+/// Resultado de avanzar la IA de un mob.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MobStepOutcome {
+    pub melee_damage: f32,
+    pub action: MobAction,
 }
 
 /// Estado lógico de un mob.
@@ -214,6 +285,11 @@ pub struct MobSim {
     pub wander_dir: [f32; 2],
     pub flee_timer: f32,
     pub dead: bool,
+    pub tamed: bool,
+    pub sitting: bool,
+    pub sheared: bool,
+    pub fuse_timer: f32,
+    pub regrow_timer: f32,
 }
 
 impl MobSim {
@@ -231,6 +307,11 @@ impl MobSim {
             wander_dir: [0.0, 0.0],
             flee_timer: 0.0,
             dead: false,
+            tamed: false,
+            sitting: false,
+            sheared: false,
+            fuse_timer: 0.0,
+            regrow_timer: 0.0,
         }
     }
 
@@ -267,8 +348,8 @@ fn mob_overlaps_solid(mob: &MobSim, pos: [f32; 3], world: &VoxelWorldData) -> bo
     false
 }
 
-/// Avanza la IA, quemadura solar, colisiones AABB y ataque cuerpo a cuerpo de un mob.
-/// Devuelve el daño infligido al jugador en este paso.
+/// Avanza la IA, quemadura solar, colisiones AABB y ataque de un mob.
+/// Devuelve el daño cuerpo a cuerpo infligido al jugador (envoltura de [`step_mob_ex`]).
 pub fn step_mob(
     mob: &mut MobSim,
     player_pos: [f32; 3],
@@ -277,15 +358,46 @@ pub fn step_mob(
     dt: f32,
     rng_seed: u64,
 ) -> f32 {
+    step_mob_ex(mob, player_pos, is_daytime, world, dt, rng_seed).melee_damage
+}
+
+/// Versión extendida de IA para v2.0.0: devuelve daño cuerpo a cuerpo + acción especial
+/// (`Explode` para Creeper, `ShootArrow` para Esqueleto).
+pub fn step_mob_ex(
+    mob: &mut MobSim,
+    player_pos: [f32; 3],
+    is_daytime: bool,
+    world: &VoxelWorldData,
+    dt: f32,
+    rng_seed: u64,
+) -> MobStepOutcome {
+    let mut outcome = MobStepOutcome {
+        melee_damage: 0.0,
+        action: MobAction::None,
+    };
     if mob.dead {
-        return 0.0;
+        return outcome;
     }
     let dt = dt.clamp(0.0, 0.05);
     mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
     mob.attack_cooldown = (mob.attack_cooldown - dt).max(0.0);
     mob.flee_timer = (mob.flee_timer - dt).max(0.0);
 
-    // Quemadura por luz solar (Zombi)
+    // Regeneración de lana en ovejas esquiladas sobre césped.
+    if mob.kind == MobKind::Sheep && mob.sheared {
+        mob.regrow_timer -= dt;
+        let below = world.get_block(
+            mob.pos[0].floor() as i32,
+            (mob.pos[1] - 0.1).floor() as i32,
+            mob.pos[2].floor() as i32,
+        );
+        if mob.regrow_timer <= 0.0 && below == crate::block::BlockId::GRASS_BLOCK {
+            mob.sheared = false;
+            mob.regrow_timer = 0.0;
+        }
+    }
+
+    // Quemadura por luz solar (Zombi y Esqueleto)
     if mob.kind.burns_in_sun() && is_daytime {
         let bx = mob.pos[0].floor() as i32;
         let by = mob.pos[1].floor() as i32;
@@ -299,7 +411,7 @@ pub fn step_mob(
             if mob.health <= 0.0 {
                 mob.health = 0.0;
                 mob.dead = true;
-                return 0.0;
+                return outcome;
             }
         }
     }
@@ -313,10 +425,71 @@ pub fn step_mob(
     let mut wish = [0.0f32, 0.0f32];
     let mut speed = mob.kind.move_speed();
 
-    if mob.kind.is_hostile() && dist_3d <= 16.0 {
+    // Lobo domesticado: sentado no se mueve; si está lejos, se teletransporta junto al dueño.
+    if mob.kind == MobKind::Wolf && mob.tamed {
+        if mob.sitting {
+            mob.vel[0] = 0.0;
+            mob.vel[2] = 0.0;
+        } else if dist_3d > 18.0 {
+            mob.pos = [player_pos[0] + 1.2, player_pos[1] + 0.5, player_pos[2] + 1.2];
+            mob.vel = [0.0; 3];
+        } else if dist_xz > 2.8 {
+            wish = [to_px / dist_xz, to_pz / dist_xz];
+            mob.yaw = (-wish[0]).atan2(-wish[1]);
+        }
+    } else if mob.kind == MobKind::Creeper {
+        if dist_3d <= 2.6 {
+            mob.fuse_timer += dt;
+            if dist_xz > 0.1 {
+                mob.yaw = (-to_px / dist_xz).atan2(-to_pz / dist_xz);
+            }
+            if mob.fuse_timer >= 1.5 {
+                mob.dead = true;
+                outcome.action = MobAction::Explode {
+                    pos: [mob.pos[0], mob.pos[1] + 0.8, mob.pos[2]],
+                    radius: 3.2,
+                };
+                return outcome;
+            }
+        } else {
+            if dist_3d > 5.0 {
+                mob.fuse_timer = (mob.fuse_timer - dt * 1.5).max(0.0);
+            }
+            if dist_3d <= 16.0 && dist_xz > 0.2 {
+                wish = [to_px / dist_xz, to_pz / dist_xz];
+                mob.yaw = (-wish[0]).atan2(-wish[1]);
+            }
+        }
+    } else if mob.kind == MobKind::Skeleton && dist_3d <= 18.0 {
+        if dist_xz > 0.1 {
+            mob.yaw = (-to_px / dist_xz).atan2(-to_pz / dist_xz);
+        }
+        if dist_xz > 10.5 {
+            wish = [to_px / dist_xz, to_pz / dist_xz];
+        } else if dist_xz < 5.5 {
+            wish = [-to_px / dist_xz, -to_pz / dist_xz];
+        }
+        if mob.attack_cooldown <= 0.0 && dist_3d <= 16.0 {
+            let inv = 1.0 / dist_3d.max(0.1);
+            let aim = [
+                to_px * inv * 15.0,
+                (to_py + 0.9) * inv * 15.0 + 2.2,
+                to_pz * inv * 15.0,
+            ];
+            outcome.action = MobAction::ShootArrow {
+                origin: [mob.pos[0], mob.pos[1] + 1.45, mob.pos[2]],
+                vel: aim,
+            };
+            mob.attack_cooldown = 2.2;
+        }
+    } else if mob.kind.is_hostile() && dist_3d <= 16.0 && (mob.kind != MobKind::Spider || !is_daytime || dist_3d <= 6.0) {
         if dist_xz > 0.2 {
             wish = [to_px / dist_xz, to_pz / dist_xz];
             mob.yaw = (-wish[0]).atan2(-wish[1]);
+        }
+        if mob.kind == MobKind::Spider && mob.on_ground && dist_3d > 2.0 && dist_3d < 5.2 && mob.attack_cooldown <= 0.0 {
+            mob.vel[1] = 6.2;
+            mob.on_ground = false;
         }
     } else if mob.flee_timer > 0.0 && dist_xz > 0.1 {
         wish = [-to_px / dist_xz, -to_pz / dist_xz];
@@ -386,13 +559,16 @@ pub fn step_mob(
         mob.on_ground = false;
     }
 
-    // Ataque cuerpo a cuerpo si es hostil y está al alcance.
-    let mut dmg = 0.0;
-    if mob.kind.is_hostile() && dist_3d <= 1.65 && mob.attack_cooldown <= 0.0 {
-        dmg = mob.kind.attack_damage();
+    // Ataque cuerpo a cuerpo (no aplica a Creeper ni Esqueleto).
+    if mob.kind.is_hostile()
+        && !matches!(mob.kind, MobKind::Creeper | MobKind::Skeleton)
+        && dist_3d <= 1.65
+        && mob.attack_cooldown <= 0.0
+    {
+        outcome.melee_damage = mob.kind.attack_damage();
         mob.attack_cooldown = 1.0;
     }
-    dmg
+    outcome
 }
 
 /// Daño cuerpo a cuerpo según la herramienta/arma en la mano (estilo Minecraft Wiki).
@@ -409,7 +585,8 @@ pub fn weapon_attack_damage(held: Option<ItemId>) -> f32 {
         ToolKind::Axe => 2.0 + tier_idx * 0.75,
         ToolKind::Pickaxe => 1.0 + tier_idx * 0.75,
         ToolKind::Shovel => 1.0 + tier_idx * 0.5,
-        ToolKind::None => 1.0,
+        ToolKind::Hoe => 1.0 + tier_idx * 0.25,
+        ToolKind::None | ToolKind::Shears | ToolKind::Armor | ToolKind::Shield => 1.0,
     }
 }
 
@@ -677,6 +854,7 @@ pub fn step_void_dragon(
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum ProjectileKind {
     Arrow,
+    EnemyArrow,
     Fireball,
     ThrownVoidEye,
 }
@@ -714,7 +892,7 @@ pub fn step_projectile(proj: &mut ProjectileSim, world: &VoxelWorldData, dt: f32
             proj.pos[2] += proj.vel[2] * dt;
             false
         }
-        ProjectileKind::Arrow => {
+        ProjectileKind::Arrow | ProjectileKind::EnemyArrow => {
             proj.vel[1] -= GRAVITY * 0.45 * dt;
             proj.pos[0] += proj.vel[0] * dt;
             proj.pos[1] += proj.vel[1] * dt;
@@ -742,5 +920,64 @@ pub fn step_projectile(proj: &mut ProjectileSim, world: &VoxelWorldData, dt: f32
                 .is_solid
         }
     }
+}
+
+/// Orbe físico de experiencia que gravita hacia el jugador cercano.
+#[derive(Clone, Debug)]
+pub struct XpOrbSim {
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub value: u32,
+    pub age: f32,
+}
+
+impl XpOrbSim {
+    pub fn new(pos: [f32; 3], value: u32) -> Self {
+        Self {
+            pos,
+            vel: [0.0, 2.8, 0.0],
+            value,
+            age: 0.0,
+        }
+    }
+}
+
+/// Avanza un orbe de XP; devuelve `true` si el jugador lo recogió.
+pub fn step_xp_orb(
+    orb: &mut XpOrbSim,
+    player_pos: [f32; 3],
+    world: &VoxelWorldData,
+    dt: f32,
+) -> bool {
+    let dt = dt.clamp(0.0, 0.05);
+    orb.age += dt;
+    let tx = player_pos[0] - orb.pos[0];
+    let ty = player_pos[1] + 0.9 - orb.pos[1];
+    let tz = player_pos[2] - orb.pos[2];
+    let d2 = tx * tx + ty * ty + tz * tz;
+    if d2 <= 1.15 * 1.15 {
+        return true;
+    }
+    if d2 <= 5.0 * 5.0 {
+        let d = d2.sqrt().max(0.01);
+        orb.vel[0] += (tx / d * 9.0 - orb.vel[0]) * (dt * 8.0).clamp(0.0, 1.0);
+        orb.vel[1] += (ty / d * 9.0 - orb.vel[1]) * (dt * 8.0).clamp(0.0, 1.0);
+        orb.vel[2] += (tz / d * 9.0 - orb.vel[2]) * (dt * 8.0).clamp(0.0, 1.0);
+    } else {
+        orb.vel[1] -= GRAVITY * 0.55 * dt;
+        orb.vel[0] *= (1.0 - 4.0 * dt).max(0.0);
+        orb.vel[2] *= (1.0 - 4.0 * dt).max(0.0);
+    }
+    orb.pos[0] += orb.vel[0] * dt;
+    orb.pos[2] += orb.vel[2] * dt;
+    let ny = orb.pos[1] + orb.vel[1] * dt;
+    let below = world.get_block(orb.pos[0].floor() as i32, ny.floor() as i32, orb.pos[2].floor() as i32);
+    if orb.vel[1] <= 0.0 && below.def().is_solid && d2 > 5.0 * 5.0 {
+        orb.pos[1] = ny.floor() + 1.12;
+        orb.vel[1] = 0.0;
+    } else {
+        orb.pos[1] = ny;
+    }
+    false
 }
 

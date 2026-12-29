@@ -28,6 +28,14 @@ pub struct UserSettings {
     pub mouse_sensitivity: f32,
     #[serde(default)]
     pub camera_mode: u8,
+    #[serde(default = "default_master_volume")]
+    pub master_volume: f32,
+    #[serde(default = "default_music_volume")]
+    pub music_volume: f32,
+    #[serde(default = "default_player_name")]
+    pub player_name: String,
+    #[serde(default = "default_true")]
+    pub show_locator_bar: bool,
 }
 
 fn default_render_distance() -> i32 {
@@ -39,6 +47,18 @@ fn default_fov() -> f32 {
 fn default_sensitivity() -> f32 {
     0.0022
 }
+fn default_master_volume() -> f32 {
+    0.85
+}
+fn default_music_volume() -> f32 {
+    0.55
+}
+fn default_player_name() -> String {
+    "Explorador".into()
+}
+fn default_true() -> bool {
+    true
+}
 
 impl Default for UserSettings {
     fn default() -> Self {
@@ -48,6 +68,10 @@ impl Default for UserSettings {
             fov_deg: default_fov(),
             mouse_sensitivity: default_sensitivity(),
             camera_mode: 0,
+            master_volume: default_master_volume(),
+            music_volume: default_music_volume(),
+            player_name: default_player_name(),
+            show_locator_bar: true,
         }
     }
 }
@@ -142,6 +166,24 @@ pub struct WorldMeta {
     pub visited_nether: bool,
     #[serde(default)]
     pub visited_end: bool,
+    #[serde(default)]
+    pub chests: Vec<([i32; 3], crate::containers::ChestState)>,
+    #[serde(default)]
+    pub signs: Vec<([i32; 3], String)>,
+    #[serde(default)]
+    pub respawn_pos: Option<[f32; 3]>,
+    #[serde(default)]
+    pub last_death_pos: Option<([f32; 3], DimensionId)>,
+    #[serde(default)]
+    pub xp_level: u32,
+    #[serde(default)]
+    pub xp_points: u32,
+    #[serde(default)]
+    pub unlocked_advancements: Vec<u8>,
+    #[serde(default)]
+    pub weather: crate::commands::WeatherKind,
+    #[serde(default)]
+    pub block_edit_log: Vec<([i32; 3], u16)>,
 }
 
 fn default_return_pos() -> [f32; 3] {
@@ -172,6 +214,15 @@ impl WorldMeta {
             play_time_secs: 0.0,
             visited_nether: false,
             visited_end: false,
+            chests: Vec::new(),
+            signs: Vec::new(),
+            respawn_pos: None,
+            last_death_pos: None,
+            xp_level: 0,
+            xp_points: 0,
+            unlocked_advancements: Vec::new(),
+            weather: crate::commands::WeatherKind::Clear,
+            block_edit_log: Vec::new(),
         }
     }
 }

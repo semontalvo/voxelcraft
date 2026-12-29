@@ -6,6 +6,8 @@ use crate::block::BlockId;
 use crate::chunk::{BiomeId, ChunkColumn};
 use crate::{CHUNK_SIZE, DimensionId, MIN_Y, SEA_LEVEL};
 
+pub use crate::worldgen_v2::{nearest_dungeon_center, nearest_village_center};
+
 /// Coordenadas superiores exactas de los 6 pilares de obsidiana en El Fin.
 pub const fn end_pillar_tops() -> [[i32; 3]; 6] {
     [
@@ -191,6 +193,9 @@ impl WorldGenerator {
         }
         if (-40..=55).contains(&wy) && cluster >= 82 && cluster < 92 && roll < 140 {
             return BlockId::GRAVEL;
+        }
+        if (8..=48).contains(&wy) && cluster >= 92 && cluster < 96 && roll < 120 {
+            return BlockId::EMERALD_ORE;
         }
         default_rock
     }
@@ -398,6 +403,8 @@ impl WorldGenerator {
         }
 
         self.place_stronghold_if_intersects(&mut col, base_wx, base_wz);
+        self.place_village_if_intersects(&mut col, base_wx, base_wz);
+        self.place_dungeon_if_intersects(&mut col, base_wx, base_wz);
 
         col.recompute_heightmap_and_skylight();
         col.mark_all_non_empty_dirty();

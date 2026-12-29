@@ -1,33 +1,21 @@
-# VoxelCraft v1.0.0 — Edición Completa (Rust + Bevy)
+# VoxelCraft v2.0.0 — Audio 3D, Clima, RPG, Aldeas, Redstone, Add-Ons y Multijugador LAN (Rust + Bevy)
 
-Videojuego sandbox voxel de alto rendimiento escrito en **Rust** (`edition 2024`) sobre **Bevy `0.20.1`**, con arte pixel-art procedural **`32×32` 100% original**, menús completos, inventario gráfico interactivo, personaje y criaturas articuladas texturizadas, pantalla completa y **campaña completa con 3 dimensiones y Final**.
+Videojuego sandbox voxel de alto rendimiento escrito en **Rust** (`edition 2024`) sobre **Bevy `0.20.1`**, con arte pixel-art **`32×32` 100% original**, audio y música procedural 3D, clima dinámico, progresión RPG completa, aldeas, mazmorras, redstone, consola de comandos, **Add-Ons JSON**, **multijugador LAN (UDP)** y campaña completa de **3 dimensiones hasta El Final**.
 
 ---
 
-## Novedades principales de v1.0.0
+## Los 8 pilares de VoxelCraft v2.0.0
 
-- **Ícono integrado en ventana y barra de tareas**: embebido en Windows tanto para compilaciones **MSVC** (`rc.exe`) como **MinGW** (`windres`), y aplicado en tiempo de ejecución vía `winit` (`set_window_icon` / `set_taskbar_icon`).
-- **Menú Principal, Selector de Mundos, Ajustes y Pausa**:
-  - Fondo 3D panorámico animado en vivo.
-  - **Jugar** (lista mundos guardados o crea uno nuevo con semilla personalizable y modo Supervivencia/Creativo).
-  - **Ajustes** persistentes (`settings.json`): **Pantalla completa (`F11`)**, distancia de visión (`4–16`), FOV (`60°–110°`), sensibilidad del ratón, perspectiva de cámara (`F5`) y recarga de texture pack (`F9`).
-  - **Salir del juego** (con guardado automático).
-- **Pixel-art `32×32` renovado (`512×512`)**: 62 tiles de bloques detallados (relieve, biseles, vetas orgánicas, menas con facetas, agua cáustica, magma, obsidiana, ladrillos infernales, piedra del Fin y portales).
-- **Inventario gráfico estilo clásico (`E`), Mesa de trabajo (`3×3`) y Horno gráfico**:
-  - Íconos **`32×32` reales** en todos los slots (cubos isométricos 3D para bloques y sprites pixel-art para herramientas, armas, comida y objetos).
-  - Interacción real con ratón: **clic izquierdo** (mover/apilar/intercambiar), **clic derecho** (tomar mitad / dejar 1), **`Shift + clic`** (transferencia rápida), ícono flotante en cursor y *tooltip* oscuro.
-  - **Libro de Recetas** con íconos y **Catálogo Creativo** completo.
-  - Horno gráfico con llama animada y flecha de fundición.
-- **Personaje y mobs articulados con pieles `64×64`**:
-  - Avatar del jugador visible en 3ª persona (`F5`) + mano/ítem 3D en 1ª persona con animación de caminar y golpe.
-  - 6 especies articuladas: **Cerdo**, **Vaca**, **Zombi** (se quema al sol), **Slime**, **Acechador del Vacío** (*Void Stalker*) y **Espíritu Ígneo** (*Blaze Spirit* que dispara bolas de fuego).
-  - **Drops físicos texturizados** (mini-bloques 3D e ítems flotantes).
-- **Campaña completa hasta El Final (3 Dimensiones)**:
-  1. **Mundo Principal** (*Overworld*): recolecta madera, piedra, hierro, diamantes y **obsidiana** (agua + lava).
-  2. **El Inframundo** (*Nether*): construye un marco rectangular de **obsidiana** (mínimo `4×5`) y enciéndelo con **Pedernal y Acero** (`Lingote de hierro + Pedernal`; el pedernal se fabrica con `2 Grava`). Entra al portal morado para llegar a El Inframundo, busca la **Fortaleza Infernal** y derrota **Espíritus Ígneos** para obtener **Varas Ígneas → Polvo Ígneo**.
-  3. **Santuario del Fin**: derrota **Acechadores del Vacío** (de noche o en El Inframundo/Fin) para conseguir **Perlas del Vacío** y combina `Perla del Vacío + Polvo Ígneo` para fabricar **Ojos del Vacío**. Lánzalos al aire con **Click Der.** para seguir su dirección hasta la torre de ladrillos musgosos del Santuario subterráneo.
-  4. **El Fin**: coloca **6 Ojos del Vacío** en los marcos vacíos del anillo del portal y salta adentro. Destruye los **6 Cristales del Vacío** sobre los pilares de obsidiana (cuerpo a cuerpo o con **Arco y Flechas**) y derrota al **Dragón del Vacío**.
-  5. **Pantalla Final**: al derrotar al Dragón aparecerán el **Huevo del Dragón** y el **Portal de Retorno** en el centro. Entra al portal para ver el **Poema del Final**, tus estadísticas y el logro *¡Cazador del Vacío!*.
+1. **Audio 3D espacial y música procedural**: 27 efectos de sonido (`SFX`) sintetizados en WAV PCM 16-bit (pasos por superficie, rotura/colocación, explosiones, arco, encantamientos, yunque, trueno, portal, UI y criaturas) + 4 pistas musicales ambientales en bucle (`Menú`, `Overworld`, `Inframundo`, `Jefe del Fin`). Volumen maestro y música ajustables desde el menú.
+2. **Partículas, cámara y clima dinámico**: partículas 3D en combate/minería/explosiones/polvo de hueso, sacudida de cámara (*trauma*), ciclo meteorológico (**Despejado / Lluvia / Tormenta** con relámpagos y 72 gotas dinámicas) y **luna con 8 fases**.
+3. **Bloques funcionales y construcción**: **94 bloques registrados** (`98` tiles `32×32`), incluyendo **cofre** (27 ranuras), **cama** (punto de reaparición y saltar la noche), **puerta de roble**, **escaleras de mano**, **losas**, **escalones**, **cartel** editable, **TNT** encendible con pedernal/redstone (explosión en cadena), mesa de encantamientos, yunque, tolva y cultivos.
+4. **Profundidad RPG**: **durabilidad** visible con barra de color, **Irrompibilidad**, **armaduras** de cuero/hierro/diamante con render 3D en el personaje y barra de defensa, **escudo** en mano secundaria (`F` para intercambiar, clic derecho sostenido para bloquear), **experiencia (XP)** con orbes físicos, **Mesa de Encantamientos** (detecta hasta 15 estanterías alrededor: *Eficiencia, Irrompibilidad, Filo, Protección, Fortuna*), **Yunque** (reparar y fusionar encantamientos), **6 pociones** con efectos activos (*Regeneración, Velocidad, Fuerza, Resistencia al fuego, Visión nocturna, Curación*), **barra localizadora/brújula** (`B`) y marcador de última muerte (`X`).
+5. **Mundo vivo**: agricultura completa (azada → tierra de cultivo → hidratación → trigo y zanahorias + **polvo de hueso**), **12 mobs articulados con pieles `64×64`** (Cerdo, Vaca, **Oveja** esquilable, **Lobo** domesticable con huesos que defiende al jugador, **Aldeano** comerciante, Zombi, **Creeper** explosivo, **Esqueleto** arquero, **Araña**, Slime, Acechador del Vacío y Espíritu Ígneo), **aldeas** deterministas (con pozo, casas, huerto y cofres), **mazmorras subterráneas** con **generador de monstruos** y botín encantado.
+6. **Guía al jugador y comandos**: **14 logros** con notificación dorada (*toast*) y panel (`L`), más **consola de chat y `/comandos`** (`T` o `/`).
+7. **Redstone y automatización**: **polvo de redstone**, **antorcha de redstone**, **palanca**, **botón**, **placa de presión**, **lámpara de redstone**, **pistón vertical**, **tolva** (transfiere ítems entre cofres/hornos) y **detonación de TNT**.
+8. **Multijugador LAN y Add-Ons JSON**:
+   - **LAN (`UDP 25566`)**: menú *Multijugador LAN* para alojar mundo, buscar partidas en red local o unirse por IP directa (`IP:PUERTO`). Sincroniza semilla, clima/hora, jugadores 3D remotos (20 Hz), ediciones de bloques y chat.
+   - **Add-Ons JSON**: carpeta `addons/` con `ejemplo_addon.json` (3 recetas extra). Añade archivos `.json` propios para registrar nuevas recetas automáticamente al iniciar.
 
 ---
 
@@ -36,32 +24,62 @@ Videojuego sandbox voxel de alto rendimiento escrito en **Rust** (`edition 2024`
 | Acción | Tecla / Botón |
 |---|---|
 | Moverse | `W A S D` |
-| Saltar / Nadar / Volar | `Espacio` (doble toque en Creativo) |
+| Saltar / Nadar / Subir escaleras | `Espacio` (doble toque o `V` en Creativo para volar) |
 | Agacharse / Correr | `Shift` / `Ctrl` |
 | Golpear / Minar | `Click Izquierdo` |
-| Colocar / Abrir mesa u horno / Usar ítem / Comer / Arco | `Click Derecho` |
-| Inventario gráfico (`2×2` + Libro de Recetas) | `E` |
+| Colocar / Interactuar / Bloquear con escudo / Arco / Poción | `Click Derecho` |
+| Inventario, armadura y crafteo (`2×2`) | `E` |
+| Intercambiar mano principal ↔ mano secundaria (escudo) | `F` |
+| Abrir chat / comandos | `T` o `/` |
+| Panel de logros (14) | `L` |
+| Mostrar/ocultar barra localizadora (brújula) | `B` |
 | Soltar ítem al suelo | `Q` |
 | Seleccionar slot hotbar | `1–9` o rueda del ratón |
 | Alternar Pantalla Completa | `F11` |
 | Cambiar cámara (1ª / 3ª espalda / 3ª frente) | `F5` |
 | Panel técnico de depuración | `F3` |
 | Guardar mundo manualmente | `F6` |
-| Invocar enemigo (Shift+F7: Vaca) | `F7` |
+| Invocar mob (Shift+F7: Vaca) | `F7` |
+| Velocidad ciclo día/noche (`1×` / `25×`) | `F8` |
 | Recargar Texture Pack `32×32` externo | `F9` |
-| Velocidad ciclo día/noche (`1×` / `25×`) | `T` |
 | Alternar Supervivencia / Creativo | `G` |
-| Pausa / Cerrar menú | `Esc` |
+| Pausa / Cerrar menú o interfaz | `Esc` |
+
+---
+
+## Comandos de consola (`T` o `/`)
+
+- `/help` — muestra la lista de comandos.
+- `/gamemode <survival|creative>` (o `s`/`c`) — cambia el modo de juego.
+- `/tp <x> <y> <z>` — teletransporta al jugador.
+- `/time <day|night|ticks>` — ajusta la hora del mundo.
+- `/weather <clear|rain|thunder>` — cambia el clima.
+- `/give <item> [cantidad]` — entrega un ítem (alias en español e inglés).
+- `/locate <village|dungeon|stronghold>` — localiza la estructura más cercana.
+- `/summon <mob>` — invoca cualquier mob (`creeper`, `skeleton`, `wolf`, `villager`, etc.).
+- `/xp <cantidad>` o `/xp <niveles>l` — suma experiencia o niveles.
+- `/effect <regeneration|speed|strength|fire_resistance|night_vision|clear> [segundos]` — aplica o limpia efectos.
+- `/lan <host [puerto]|join <ip[:puerto]>|off|status>` — gestiona partidas LAN.
+- `/seed` — muestra la semilla del mundo.
+- `/clear` — vacía el inventario.
+
+---
+
+## Multijugador LAN y Add-Ons JSON
+
+- **Alojar partida**: entra en *Multijugador LAN → Alojar mundo y jugar (UDP 25566)*, o desde el menú de Pausa (`Esc → Abrir a LAN`).
+- **Unirse**: *Multijugador LAN → Buscar partidas LAN* o `/lan join 192.168.1.X:25566` en el chat.
+- **Add-Ons JSON**: coloca archivos `.json` en `%APPDATA%\VoxelCraft\addons\` (o `./addons/` en modo portable). Se incluye `addons/ejemplo_addon.json` como plantilla lista para copiar y modificar.
 
 ---
 
 ## Instalación y compilación
 
-- **Instalador Windows (`VoxelCraft-Setup-1.0.0.exe`)**: instalación por usuario en `%LOCALAPPDATA%\Programs\VoxelCraft` (sin permisos de administrador), accesos directos con ícono propio, modo diagnóstico (`VoxelCraft-Debug.bat`) y desinstalador. Conserva intactos tus mundos en `%APPDATA%\VoxelCraft\saves`.
-- **Portable Windows (`VoxelCraft-1.0.0-Windows-Portable.zip`)**: descomprime y ejecuta `VoxelCraft.exe`. Incluye `portable.flag` para guardar mundos y ajustes junto al ejecutable.
+- **Instalador Windows (`VoxelCraft-Setup-2.0.0.exe`)**: instalación por usuario en `%LOCALAPPDATA%\Programs\VoxelCraft` (sin permisos de administrador), ícono propio en ventana/barra de tareas, plantilla de texture pack `32×32` (**98 PNGs**), `addons/ejemplo_addon.json`, modo diagnóstico (`VoxelCraft-Debug.bat`) y desinstalador. Conserva intactos los mundos en `%APPDATA%\VoxelCraft\saves`.
+- **Portable Windows (`VoxelCraft-2.0.0-Windows-Portable.zip`)**: descomprime y ejecuta `VoxelCraft.exe`. Incluye `portable.flag` para guardar mundos, ajustes y Add-Ons junto al ejecutable.
 - **Compilar desde código fuente**:
   ```bash
   cargo test -p voxel_core
   cargo run --release -p voxel_game
   ```
-- **Texture packs personalizados**: coloca PNGs (`32×32` o escalables) en `texture_packs/active/blocks/<nombre>.png` usando como referencia la plantilla en `texture_packs/template/blocks/` y pulsa **`F9`** en el juego.
+- **Texture packs personalizados**: coloca PNGs (`32×32` o escalables) en `texture_packs/active/blocks/<nombre>.png` usando la plantilla en `texture_packs/template/blocks/` y pulsa **`F9`** dentro del juego.

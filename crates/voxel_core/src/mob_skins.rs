@@ -22,6 +22,14 @@ pub enum SkinKind {
     BlazeSpirit,
     VoidDragon,
     EndCrystal,
+    Creeper,
+    Skeleton,
+    Spider,
+    Sheep,
+    SheepSheared,
+    Wolf,
+    WolfTamed,
+    Villager,
 }
 
 impl SkinKind {
@@ -35,6 +43,14 @@ impl SkinKind {
         Self::BlazeSpirit,
         Self::VoidDragon,
         Self::EndCrystal,
+        Self::Creeper,
+        Self::Skeleton,
+        Self::Spider,
+        Self::Sheep,
+        Self::SheepSheared,
+        Self::Wolf,
+        Self::WolfTamed,
+        Self::Villager,
     ];
 }
 
@@ -336,20 +352,167 @@ pub fn build_skin(kind: SkinKind) -> Vec<u8> {
             fill_quad(&mut rgba, 0, 32, |x, y| jitter([232, 86, 252], 90, x, y, 16, 255));
             fill_quad(&mut rgba, 32, 32, |x, y| jitter([206, 214, 228], 91, x, y, 12, 255));
         }
+        SkinKind::Creeper => {
+            // Rostro verde musgo camuflado con ojos/boca oscuros característicos
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                let eye = (9..15).contains(&y) && ((6..12).contains(&x) || (20..26).contains(&x));
+                let mouth = ((15..20).contains(&y) && (12..20).contains(&x))
+                    || ((20..26).contains(&y) && ((10..15).contains(&x) || (17..22).contains(&x)));
+                if eye || mouth {
+                    [16, 26, 16, 255]
+                } else {
+                    jitter([82, 166, 70], 100, x / 2, y / 2, 28, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| jitter([78, 158, 66], 101, x / 2, y / 2, 28, 255));
+            fill_quad(&mut rgba, 0, 32, |x, y| jitter([74, 154, 64], 102, x / 2, y / 2, 30, 255));
+            fill_quad(&mut rgba, 32, 32, |x, y| {
+                if y >= 26 {
+                    jitter([40, 74, 38], 103, x, y, 14, 255)
+                } else {
+                    jitter([76, 156, 66], 104, x / 2, y / 2, 26, 255)
+                }
+            });
+        }
+        SkinKind::Skeleton => {
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                let eye = (12..17).contains(&y) && ((5..11).contains(&x) || (21..27).contains(&x));
+                let nose = (18..21).contains(&y) && (14..18).contains(&x);
+                let jaw = (23..26).contains(&y) && (8..24).contains(&x) && x % 4 != 0;
+                if eye || nose || jaw {
+                    [34, 34, 38, 255]
+                } else {
+                    jitter([216, 214, 204], 110, x, y, 12, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| jitter([204, 202, 192], 111, x, y, 14, 255));
+            fill_quad(&mut rgba, 0, 32, |x, y| {
+                let rib = y % 6 < 3 && (4..28).contains(&x) || (14..18).contains(&x);
+                if rib {
+                    jitter([214, 212, 200], 112, x, y, 10, 255)
+                } else {
+                    [42, 42, 48, 255]
+                }
+            });
+            fill_quad(&mut rgba, 32, 32, |x, y| jitter([208, 206, 194], 113, x, y, 12, 255));
+        }
+        SkinKind::Spider => {
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                let big_eye = (12..16).contains(&y) && ((5..10).contains(&x) || (22..27).contains(&x));
+                let small_eye = (18..20).contains(&y) && ((8..11).contains(&x) || (21..24).contains(&x));
+                if big_eye || small_eye {
+                    [236, 36, 40, 255]
+                } else {
+                    jitter([42, 34, 36], 120, x, y, 10, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| jitter([38, 32, 34], 121, x, y, 10, 255));
+            fill_quad(&mut rgba, 0, 32, |x, y| {
+                let band = (x + y) % 12 < 2;
+                jitter(if band { [62, 42, 42] } else { [36, 30, 32] }, 122, x, y, 8, 255)
+            });
+            fill_quad(&mut rgba, 32, 32, |x, y| jitter([48, 38, 36], 123, x, y, 12, 255));
+        }
+        SkinKind::Sheep | SkinKind::SheepSheared => {
+            let sheared = kind == SkinKind::SheepSheared;
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                if !sheared && y < 6 {
+                    jitter([236, 236, 230], 130, x, y, 8, 255)
+                } else if (11..14).contains(&y) && ((5..9).contains(&x) || (23..27).contains(&x)) {
+                    [26, 24, 28, 255]
+                } else if y >= 18 && (9..23).contains(&x) {
+                    jitter([234, 194, 184], 131, x, y, 8, 255)
+                } else {
+                    jitter([216, 178, 166], 132, x, y, 10, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| {
+                jitter(if sheared { [214, 176, 164] } else { [234, 234, 228] }, 133, x, y, 10, 255)
+            });
+            fill_quad(&mut rgba, 0, 32, |x, y| {
+                if sheared {
+                    jitter([224, 186, 174], 134, x, y, 10, 255)
+                } else {
+                    jitter([238, 238, 232], 135, x / 2, y / 2, 12, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 32, |x, y| {
+                if y >= 25 {
+                    jitter([92, 74, 68], 136, x, y, 8, 255)
+                } else {
+                    jitter([216, 180, 168], 137, x, y, 10, 255)
+                }
+            });
+        }
+        SkinKind::Wolf | SkinKind::WolfTamed => {
+            let tamed = kind == SkinKind::WolfTamed;
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                if y < 6 && (x < 7 || x > 24) {
+                    jitter([142, 140, 136], 140, x, y, 10, 255)
+                } else if (11..15).contains(&y) && ((6..10).contains(&x) || (22..26).contains(&x)) {
+                    [28, 24, 24, 255]
+                } else if (18..25).contains(&y) && (11..21).contains(&x) {
+                    if y <= 21 && (14..18).contains(&x) {
+                        [24, 22, 24, 255]
+                    } else {
+                        jitter([224, 220, 212], 141, x, y, 8, 255)
+                    }
+                } else {
+                    jitter([174, 172, 166], 142, x, y, 12, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| jitter([156, 154, 148], 143, x, y, 12, 255));
+            fill_quad(&mut rgba, 0, 32, |x, y| {
+                if tamed && y < 6 {
+                    jitter([224, 42, 42], 144, x, y, 10, 255) // collar rojo
+                } else {
+                    jitter([168, 166, 160], 145, x, y, 14, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 32, |x, y| jitter([148, 144, 138], 146, x, y, 10, 255));
+        }
+        SkinKind::Villager => {
+            fill_quad(&mut rgba, 0, 0, |x, y| {
+                if (9..12).contains(&y) && (6..26).contains(&x) {
+                    [62, 40, 26, 255] // ceja uniceja
+                } else if (12..16).contains(&y) && ((6..11).contains(&x) || (21..26).contains(&x)) {
+                    [44, 146, 78, 255] // ojos verdes
+                } else if (16..24).contains(&y) && (13..19).contains(&x) {
+                    jitter([184, 130, 96], 150, x, y, 8, 255) // nariz grande
+                } else {
+                    jitter([210, 156, 118], 151, x, y, 10, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 0, |x, y| jitter([198, 144, 108], 152, x, y, 10, 255));
+            fill_quad(&mut rgba, 0, 32, |x, y| {
+                if (20..24).contains(&y) {
+                    if (13..19).contains(&x) {
+                        [44, 212, 98, 255] // hebilla esmeralda
+                    } else {
+                        jitter([72, 46, 28], 153, x, y, 8, 255)
+                    }
+                } else {
+                    jitter([136, 92, 54], 154, x, y, 12, 255)
+                }
+            });
+            fill_quad(&mut rgba, 32, 32, |x, y| jitter([116, 76, 44], 155, x, y, 10, 255));
+        }
     }
 
     rgba
 }
 
-/// Construye una hoja `192×192` (`3×3` pieles `64×64`) para inspección visual rápida.
+/// Construye una hoja `320×256` (`5×4` pieles `64×64`) para inspección visual rápida.
 pub fn build_skins_contact_sheet() -> AtlasBuildResult {
-    let w = SKIN_PX * 3;
-    let h = SKIN_PX * 3;
+    let cols = 5u32;
+    let rows = (SkinKind::ALL.len() as u32).div_ceil(cols);
+    let w = SKIN_PX * cols;
+    let h = SKIN_PX * rows;
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for (i, &kind) in SkinKind::ALL.iter().enumerate() {
         let skin = build_skin(kind);
-        let ox = (i as u32 % 3) * SKIN_PX;
-        let oy = (i as u32 / 3) * SKIN_PX;
+        let ox = (i as u32 % cols) * SKIN_PX;
+        let oy = (i as u32 / cols) * SKIN_PX;
         for y in 0..SKIN_PX {
             for x in 0..SKIN_PX {
                 let src = ((y * SKIN_PX + x) * 4) as usize;

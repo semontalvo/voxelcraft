@@ -77,6 +77,42 @@ pub const TILE_NAMES: &[(u16, &str)] = &[
     (tiles::DRAGON_EGG, "dragon_egg"),
     (tiles::MOSSY_STONE_BRICKS, "mossy_stone_bricks"),
     (tiles::MAGMA_BLOCK, "magma_block"),
+    (tiles::CHEST_TOP, "chest_top"),
+    (tiles::CHEST_SIDE, "chest_side"),
+    (tiles::BED_TOP, "bed_top"),
+    (tiles::BED_SIDE, "bed_side"),
+    (tiles::DOOR, "door"),
+    (tiles::LADDER, "ladder"),
+    (tiles::SIGN, "sign"),
+    (tiles::TNT_TOP, "tnt_top"),
+    (tiles::TNT_SIDE, "tnt_side"),
+    (tiles::BOOKSHELF, "bookshelf"),
+    (tiles::WOOL, "wool"),
+    (tiles::ENCH_TOP, "ench_top"),
+    (tiles::ENCH_SIDE, "ench_side"),
+    (tiles::ANVIL, "anvil"),
+    (tiles::BREWING, "brewing"),
+    (tiles::FARMLAND, "farmland"),
+    (tiles::FARMLAND_WET, "farmland_wet"),
+    (tiles::WHEAT_0, "wheat_0"),
+    (tiles::WHEAT_1, "wheat_1"),
+    (tiles::WHEAT_2, "wheat_2"),
+    (tiles::CARROT_0, "carrot_0"),
+    (tiles::CARROT_1, "carrot_1"),
+    (tiles::EMERALD_ORE, "emerald_ore"),
+    (tiles::SPAWNER, "spawner"),
+    (tiles::WIRE_OFF, "wire_off"),
+    (tiles::WIRE_ON, "wire_on"),
+    (tiles::RS_TORCH, "rs_torch"),
+    (tiles::LEVER_OFF, "lever_off"),
+    (tiles::LEVER_ON, "lever_on"),
+    (tiles::BUTTON, "button"),
+    (tiles::PLATE, "plate"),
+    (tiles::LAMP_OFF, "lamp_off"),
+    (tiles::LAMP_ON, "lamp_on"),
+    (tiles::PISTON_SIDE, "piston_side"),
+    (tiles::PISTON_TOP, "piston_top"),
+    (tiles::HOPPER, "hopper"),
 ];
 
 /// Resultado de construir un atlas RGBA8.
@@ -130,7 +166,7 @@ pub fn tile_uv_rect(tile: u16) -> (f32, f32, f32, f32) {
 }
 
 #[inline]
-fn h2(seed: u32, x: u32, y: u32) -> u32 {
+pub(crate) fn h2(seed: u32, x: u32, y: u32) -> u32 {
     let mut n = seed
         .wrapping_add(x.wrapping_mul(374_761_393))
         .wrapping_add(y.wrapping_mul(668_265_263));
@@ -139,7 +175,7 @@ fn h2(seed: u32, x: u32, y: u32) -> u32 {
 }
 
 #[inline]
-fn noise_smooth(seed: u32, x: u32, y: u32, period: u32) -> i32 {
+pub(crate) fn noise_smooth(seed: u32, x: u32, y: u32, period: u32) -> i32 {
     // Ruido suave periódico en rango [-128, 128]
     let p = period.max(1);
     let gx = x / p;
@@ -162,12 +198,12 @@ fn noise_smooth(seed: u32, x: u32, y: u32, period: u32) -> i32 {
 }
 
 #[inline]
-fn clamp_c(v: i32) -> u8 {
+pub(crate) fn clamp_c(v: i32) -> u8 {
     v.clamp(0, 255) as u8
 }
 
 #[inline]
-fn shade_rgb(base: [u8; 3], delta: i32) -> [u8; 4] {
+pub(crate) fn shade_rgb(base: [u8; 3], delta: i32) -> [u8; 4] {
     [
         clamp_c(base[0] as i32 + delta),
         clamp_c(base[1] as i32 + delta),
@@ -177,7 +213,7 @@ fn shade_rgb(base: [u8; 3], delta: i32) -> [u8; 4] {
 }
 
 #[inline]
-fn tint_rgb(base: [u8; 3], dr: i32, dg: i32, db: i32) -> [u8; 4] {
+pub(crate) fn tint_rgb(base: [u8; 3], dr: i32, dg: i32, db: i32) -> [u8; 4] {
     [
         clamp_c(base[0] as i32 + dr),
         clamp_c(base[1] as i32 + dg),
@@ -187,7 +223,7 @@ fn tint_rgb(base: [u8; 3], dr: i32, dg: i32, db: i32) -> [u8; 4] {
 }
 
 #[inline]
-fn fbm_delta(seed: u32, x: u32, y: u32, amp: i32) -> i32 {
+pub(crate) fn fbm_delta(seed: u32, x: u32, y: u32, amp: i32) -> i32 {
     let macro_n = noise_smooth(seed, x, y, 8) as f32 / 128.0;
     let mid_n = noise_smooth(seed + 17, x, y, 4) as f32 / 128.0;
     let micro_n = (((h2(seed + 31, x, y) & 0xFF) as f32) / 127.5) - 1.0;
@@ -195,14 +231,14 @@ fn fbm_delta(seed: u32, x: u32, y: u32, amp: i32) -> i32 {
 }
 
 #[inline]
-fn set_px(rgba: &mut [u8], tile: u16, x: u32, y: u32, c: [u8; 4]) {
+pub(crate) fn set_px(rgba: &mut [u8], tile: u16, x: u32, y: u32, c: [u8; 4]) {
     let ox = (tile as u32 % ATLAS_TILES_PER_ROW) * TILE_PX;
     let oy = (tile as u32 / ATLAS_TILES_PER_ROW) * TILE_PX;
     let idx = (((oy + y) * ATLAS_PX + (ox + x)) * 4) as usize;
     rgba[idx..idx + 4].copy_from_slice(&c);
 }
 
-fn fill_tile(rgba: &mut [u8], tile: u16, mut f: impl FnMut(u32, u32) -> [u8; 4]) {
+pub(crate) fn fill_tile(rgba: &mut [u8], tile: u16, mut f: impl FnMut(u32, u32) -> [u8; 4]) {
     for y in 0..TILE_PX {
         for x in 0..TILE_PX {
             set_px(rgba, tile, x, y, f(x, y));
@@ -210,7 +246,7 @@ fn fill_tile(rgba: &mut [u8], tile: u16, mut f: impl FnMut(u32, u32) -> [u8; 4])
     }
 }
 
-fn apply_bevel(c: [u8; 4], x: u32, y: u32, hi: i32, lo: i32) -> [u8; 4] {
+pub(crate) fn apply_bevel(c: [u8; 4], x: u32, y: u32, hi: i32, lo: i32) -> [u8; 4] {
     let d = if x == 0 || y == 0 {
         hi
     } else if x == 31 || y == 31 {
@@ -226,7 +262,7 @@ fn apply_bevel(c: [u8; 4], x: u32, y: u32, hi: i32, lo: i32) -> [u8; 4] {
     ]
 }
 
-fn draw_dirt_pixel(seed: u32, x: u32, y: u32) -> [u8; 4] {
+pub(crate) fn draw_dirt_pixel(seed: u32, x: u32, y: u32) -> [u8; 4] {
     let d = fbm_delta(seed, x, y, 22);
     let speck = h2(seed + 7, x, y) % 41;
     if speck == 0 || (speck == 1 && h2(seed + 8, x / 2, y / 2).is_multiple_of(3)) {
@@ -238,7 +274,7 @@ fn draw_dirt_pixel(seed: u32, x: u32, y: u32) -> [u8; 4] {
     }
 }
 
-fn draw_stone_pixel(seed: u32, x: u32, y: u32, base: [u8; 3]) -> [u8; 4] {
+pub(crate) fn draw_stone_pixel(seed: u32, x: u32, y: u32, base: [u8; 3]) -> [u8; 4] {
     let d = fbm_delta(seed, x, y, 20);
     let strata = ((x as i32 + y as i32 * 3 + noise_smooth(seed + 5, x, y, 8) / 24) % 10 - 5).abs();
     let crack = (x + y * 2 + (noise_smooth(seed + 9, x, y, 4) / 36).unsigned_abs()) % 29 == 0
@@ -255,7 +291,7 @@ fn draw_stone_pixel(seed: u32, x: u32, y: u32, base: [u8; 3]) -> [u8; 4] {
     shade_rgb(base, d + extra)
 }
 
-fn draw_ore(
+pub(crate) fn draw_ore(
     rgba: &mut [u8],
     tile: u16,
     seed: u32,
@@ -308,7 +344,7 @@ fn draw_ore(
     });
 }
 
-fn draw_planks(rgba: &mut [u8], tile: u16, seed: u32, base: [u8; 3]) {
+pub(crate) fn draw_planks(rgba: &mut [u8], tile: u16, seed: u32, base: [u8; 3]) {
     fill_tile(rgba, tile, |x, y| {
         let board = y / 8;
         let ly = y % 8;
@@ -1067,6 +1103,9 @@ pub fn load_atlas_with_pack(pack_dir: Option<&Path>) -> AtlasBuildResult {
             shade_rgb([58, 30, 26], fbm_delta(246, x, y, 14))
         }
     });
+
+    // Tiles añadidos en v2.0.0 (cofres, redstone, cultivos, etc.)
+    crate::atlas_v2::draw_v2_tiles(&mut rgba);
 
     // Sobrescritura opcional desde texture pack externo (`<pack_dir>/blocks/<nombre>.png`)
     let mut overrides_loaded = 0usize;

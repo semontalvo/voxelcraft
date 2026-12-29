@@ -3,7 +3,7 @@
 
 Unicode True
 !define APP_NAME "VoxelCraft"
-!define APP_VERSION "1.0.0"
+!define APP_VERSION "2.0.0"
 !define APP_PUBLISHER "VoxelCraft"
 !define APP_EXE "VoxelCraft.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -34,7 +34,7 @@ ShowUnInstDetails show
 
 !insertmacro MUI_LANGUAGE "Spanish"
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "2.0.0.0"
 VIAddVersionKey /LANG=${LANG_SPANISH} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de ${APP_NAME}"
@@ -89,11 +89,17 @@ Section "Plantilla de Texture Pack 32×32" SecTemplatePack
     File /r "..\dist\staging\texture_packs\template\*.*"
 SectionEnd
 
+Section "Add-On de ejemplo (JSON)" SecExampleAddon
+    SetOutPath "$INSTDIR\addons"
+    File "..\dist\staging\addons\ejemplo_addon.json"
+SectionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Archivos principales de ${APP_NAME} (ejecutable nativo de 64 bits con ícono integrado y sin dependencias externas)."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Crea un icono de acceso directo en el Escritorio."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Crea accesos directos en el Menú Inicio (incluye modo diagnóstico y desinstalador)."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecTemplatePack} "Instala todas las texturas base 32×32 en PNG para crear texture packs personalizados."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecExampleAddon} "Instala un Add-On JSON de ejemplo con recetas personalizadas en la carpeta addons."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -108,6 +114,8 @@ Section "Uninstall"
     Delete "$INSTDIR\VoxelCraft-Debug.bat"
     Delete "$INSTDIR\*.dll"
     Delete "$INSTDIR\Uninstall.exe"
+    Delete "$INSTDIR\addons\ejemplo_addon.json"
+    RMDir "$INSTDIR\addons"
     RMDir /r "$INSTDIR\texture_packs\template"
     RMDir "$INSTDIR\texture_packs"
     RMDir "$INSTDIR"

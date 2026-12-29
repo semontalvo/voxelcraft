@@ -4,6 +4,7 @@ use bevy::window::PrimaryWindow;
 use bevy::picking::events::PointerClick;
 use bevy::ui_widgets::Button as UiButton;
 use voxel_core::DimensionId;
+use voxel_core::audio_synth::SfxId;
 use voxel_core::persistence::{list_saved_worlds, save_user_settings};
 
 use crate::atlas_plugin::{VoxelMaterials, reload_texture_pack};
@@ -11,8 +12,8 @@ use crate::atmosphere_plugin::WorldClock;
 use crate::player_plugin::set_cursor_locked;
 use crate::simulation_plugin::save_world_now;
 use crate::state::{
-    AppScreen, GameConfig, GameMode, GameSession, InventoryUiState, Player, ReturnToMenuMessage,
-    StartWorldMessage, UiMode, WorldProgress,
+    AppScreen, GameConfig, GameMode, GameSession, InventoryUiState, PlaySfxMessage, Player,
+    ReturnToMenuMessage, StartWorldMessage, UiMode, WorldProgress,
 };
 use crate::window_plugin::{AppSettings, set_fullscreen};
 use crate::world_plugin::WorldResource;
@@ -47,6 +48,9 @@ impl Default for NewWorldDraft {
 struct MainMenuRoot;
 
 #[derive(Component)]
+struct AddonsBadgeText;
+
+#[derive(Component)]
 struct WorldSelectRoot;
 
 #[derive(Component)]
@@ -57,6 +61,18 @@ struct SavedWorldButton(usize);
 
 #[derive(Component)]
 struct SavedWorldLabel(usize);
+
+#[derive(Component)]
+struct LanMenuRoot;
+
+#[derive(Component)]
+struct LanStatusText;
+
+#[derive(Component)]
+struct LanServerButton(usize);
+
+#[derive(Component)]
+struct LanServerLabel(usize);
 
 #[derive(Component)]
 struct SettingsRoot;
@@ -82,6 +98,7 @@ struct MenuButton(MenuAction);
 #[derive(Copy, Clone, Debug)]
 enum MenuAction {
     OpenWorldSelect,
+    OpenLanMenu,
     OpenSettingsFromMenu,
     OpenSettingsFromPause,
     BackFromSettings,
@@ -90,6 +107,12 @@ enum MenuAction {
     RandomSeed,
     ToggleNewCreative,
     CreateAndPlay,
+    LanHostAndPlay,
+    LanScan,
+    LanJoinDefault,
+    LanDisconnect,
+    OpenLanFromPause,
+    OpenAdvancementsFromPause,
     ToggleFullscreen,
     DecRenderDist,
     IncRenderDist,
@@ -97,6 +120,11 @@ enum MenuAction {
     IncFov,
     DecSens,
     IncSens,
+    DecMasterVol,
+    IncMasterVol,
+    DecMusicVol,
+    IncMusicVol,
+    ToggleLocatorBar,
     CycleCamera,
     ReloadPack,
     Resume,
@@ -128,7 +156,7 @@ fn spawn_mc_button(
             UiButton,
             Node {
                 width: Val::Px(width),
-                height: Val::Px(40.0),
+                height: Val::Px(38.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(2.0)),
@@ -144,7 +172,7 @@ fn spawn_mc_button(
             b.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: FontSize::Px(15.0),
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -164,7 +192,7 @@ fn setup_menus(mut commands: Commands) {
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                row_gap: Val::Px(14.0),
+                row_gap: Val::Px(12.0),
                 display: Display::Flex,
                 ..default()
             },
@@ -182,25 +210,36 @@ fn setup_menus(mut commands: Commands) {
                 Pickable::IGNORE,
             ));
             root.spawn((
-                Text::new("Edición Completa v1.0  •  Pixel-Art 32×32  •  Rust + Bevy"),
+                Text::new("Edición Completa v2.0  •  Audio 3D  •  RPG  •  Redstone  •  LAN  •  Add-Ons"),
                 TextFont {
-                    font_size: FontSize::Px(17.0),
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.86, 0.34)),
+                Pickable::IGNORE,
+            ));
+            root.spawn((
+                Text::new("Add-Ons cargados: 0"),
+                TextFont {
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.68, 0.94, 0.72)),
                 Node {
-                    margin: UiRect::bottom(Val::Px(22.0)),
+                    margin: UiRect::bottom(Val::Px(16.0)),
                     ..default()
                 },
                 Pickable::IGNORE,
+                AddonsBadgeText,
             ));
 
-            spawn_mc_button(root, "Jugar", 320.0, MenuAction::OpenWorldSelect);
+            spawn_mc_button(root, "Un jugador", 320.0, MenuAction::OpenWorldSelect);
+            spawn_mc_button(root, "Multijugador LAN", 320.0, MenuAction::OpenLanMenu);
             spawn_mc_button(root, "Ajustes", 320.0, MenuAction::OpenSettingsFromMenu);
             spawn_mc_button(root, "Salir del juego", 320.0, MenuAction::Quit);
 
             root.spawn((
-                Text::new("F11: Pantalla completa   •   F5: Cámara 1ª/3ª   •   E: Inventario   •   F9: Texture pack"),
+                Text::new("F11: Pantalla completa  •  F5: Cámara  •  E: Inventario  •  T/[/]: Chat  •  L: Logros  •  B: Brújula"),
                 TextFont {
                     font_size: FontSize::Px(12.0),
                     ..default()
@@ -322,6 +361,87 @@ fn setup_menus(mut commands: Commands) {
             });
         });
 
+    // --- 2b. MULTIJUGADOR LAN ---
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.06, 0.12, 0.78)),
+            LanMenuRoot,
+        ))
+        .with_children(|bg| {
+            bg.spawn((
+                Node {
+                    width: Val::Px(600.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::all(Val::Px(24.0)),
+                    row_gap: Val::Px(10.0),
+                    border: UiRect::all(Val::Px(3.0)),
+                    ..default()
+                },
+                BorderColor::all(Color::srgb(0.48, 0.68, 0.92)),
+                BackgroundColor(Color::srgba(0.12, 0.15, 0.22, 0.96)),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Text::new("Multijugador LAN (UDP 25566)"),
+                    TextFont { font_size: FontSize::Px(22.0), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                p.spawn((
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(13.0), ..default() },
+                    TextColor(Color::srgb(0.86, 0.94, 1.0)),
+                    LanStatusText,
+                ));
+                for i in 0..4 {
+                    p.spawn((
+                        UiButton,
+                        Node {
+                            width: Val::Px(520.0),
+                            height: Val::Px(34.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(2.0)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgb(0.42, 0.76, 0.56)),
+                        BackgroundColor(Color::srgb(0.18, 0.30, 0.24)),
+                        LanServerButton(i),
+                    ))
+                    .observe(on_lan_server_click)
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(""),
+                            TextFont { font_size: FontSize::Px(13.0), ..default() },
+                            TextColor(Color::WHITE),
+                            Pickable::IGNORE,
+                            LanServerLabel(i),
+                        ));
+                    });
+                }
+                spawn_mc_button(p, "Alojar mundo y jugar (UDP 25566)", 360.0, MenuAction::LanHostAndPlay);
+                spawn_mc_button(p, "Buscar partidas LAN", 360.0, MenuAction::LanScan);
+                spawn_mc_button(p, "Unirse a dirección directa (127.0.0.1:25566)", 360.0, MenuAction::LanJoinDefault);
+                spawn_mc_button(p, "Desconectar LAN", 360.0, MenuAction::LanDisconnect);
+                p.spawn((
+                    Text::new("Consejo: usa `/lan join IP:PUERTO` en el chat (T) para unirte a cualquier IP."),
+                    TextFont { font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(Color::srgb(0.80, 0.84, 0.90)),
+                ));
+                spawn_mc_button(p, "Volver", 220.0, MenuAction::BackToMainMenu);
+            });
+        });
+
     // --- 3. AJUSTES ---
     commands
         .spawn((
@@ -340,11 +460,11 @@ fn setup_menus(mut commands: Commands) {
         .with_children(|bg| {
             bg.spawn((
                 Node {
-                    width: Val::Px(560.0),
+                    width: Val::Px(590.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    padding: UiRect::all(Val::Px(24.0)),
-                    row_gap: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    row_gap: Val::Px(9.0),
                     border: UiRect::all(Val::Px(3.0)),
                     ..default()
                 },
@@ -363,7 +483,7 @@ fn setup_menus(mut commands: Commands) {
                 p.spawn((
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Px(14.0),
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.92, 0.94, 0.98)),
@@ -382,8 +502,8 @@ fn setup_menus(mut commands: Commands) {
                     ..default()
                 })
                 .with_children(|r| {
-                    spawn_mc_button(r, "Visión -", 140.0, MenuAction::DecRenderDist);
-                    spawn_mc_button(r, "Visión +", 140.0, MenuAction::IncRenderDist);
+                    spawn_mc_button(r, "Visión -", 130.0, MenuAction::DecRenderDist);
+                    spawn_mc_button(r, "Visión +", 130.0, MenuAction::IncRenderDist);
                     spawn_mc_button(r, "FOV -", 100.0, MenuAction::DecFov);
                     spawn_mc_button(r, "FOV +", 100.0, MenuAction::IncFov);
                 });
@@ -393,14 +513,26 @@ fn setup_menus(mut commands: Commands) {
                     ..default()
                 })
                 .with_children(|r| {
-                    spawn_mc_button(r, "Sensibilidad -", 165.0, MenuAction::DecSens);
-                    spawn_mc_button(r, "Sensibilidad +", 165.0, MenuAction::IncSens);
+                    spawn_mc_button(r, "Maestro -", 125.0, MenuAction::DecMasterVol);
+                    spawn_mc_button(r, "Maestro +", 125.0, MenuAction::IncMasterVol);
+                    spawn_mc_button(r, "Música -", 120.0, MenuAction::DecMusicVol);
+                    spawn_mc_button(r, "Música +", 120.0, MenuAction::IncMusicVol);
                 });
-                spawn_mc_button(p, "Cambiar Cámara (F5)", 340.0, MenuAction::CycleCamera);
+                p.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|r| {
+                    spawn_mc_button(r, "Sensibilidad -", 155.0, MenuAction::DecSens);
+                    spawn_mc_button(r, "Sensibilidad +", 155.0, MenuAction::IncSens);
+                    spawn_mc_button(r, "Brújula (B)", 155.0, MenuAction::ToggleLocatorBar);
+                });
+                spawn_mc_button(p, "Cambiar Cámara (F5)", 360.0, MenuAction::CycleCamera);
                 spawn_mc_button(
                     p,
                     "Recargar Texture Pack 32×32 (F9)",
-                    340.0,
+                    360.0,
                     MenuAction::ReloadPack,
                 );
                 spawn_mc_button(p, "Volver", 220.0, MenuAction::BackFromSettings);
@@ -425,11 +557,11 @@ fn setup_menus(mut commands: Commands) {
         .with_children(|bg| {
             bg.spawn((
                 Node {
-                    width: Val::Px(460.0),
+                    width: Val::Px(480.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    padding: UiRect::all(Val::Px(24.0)),
-                    row_gap: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    row_gap: Val::Px(8.0),
                     border: UiRect::all(Val::Px(3.0)),
                     ..default()
                 },
@@ -448,28 +580,30 @@ fn setup_menus(mut commands: Commands) {
                 p.spawn((
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Px(13.0),
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.95, 0.86, 0.44)),
                     PauseModeLabel,
                 ));
-                spawn_mc_button(p, "Reanudar partida", 320.0, MenuAction::Resume);
-                spawn_mc_button(p, "Ajustes", 320.0, MenuAction::OpenSettingsFromPause);
-                spawn_mc_button(p, "Guardar mundo (F6)", 320.0, MenuAction::SaveWorld);
+                spawn_mc_button(p, "Reanudar partida", 340.0, MenuAction::Resume);
+                spawn_mc_button(p, "Logros (L)", 340.0, MenuAction::OpenAdvancementsFromPause);
+                spawn_mc_button(p, "Abrir a LAN (25566)", 340.0, MenuAction::OpenLanFromPause);
+                spawn_mc_button(p, "Ajustes", 340.0, MenuAction::OpenSettingsFromPause);
+                spawn_mc_button(p, "Guardar mundo (F6)", 340.0, MenuAction::SaveWorld);
                 spawn_mc_button(
                     p,
                     "Cambiar Supervivencia / Creativo",
-                    320.0,
+                    340.0,
                     MenuAction::ToggleGameMode,
                 );
                 spawn_mc_button(
                     p,
                     "Guardar y volver al Menú",
-                    320.0,
+                    340.0,
                     MenuAction::SaveAndMenu,
                 );
-                spawn_mc_button(p, "Salir del juego", 320.0, MenuAction::Quit);
+                spawn_mc_button(p, "Salir del juego", 340.0, MenuAction::Quit);
             });
         });
 
@@ -572,6 +706,37 @@ fn on_saved_world_click(
     }
 }
 
+fn on_lan_server_click(
+    click: On<PointerClick>,
+    btn_q: Query<&LanServerButton>,
+    mut lan: ResMut<crate::lan_plugin::LanState>,
+    settings: Res<AppSettings>,
+    mut session: ResMut<GameSession>,
+    mut sfx: MessageWriter<PlaySfxMessage>,
+    mut start_writer: MessageWriter<StartWorldMessage>,
+) {
+    let Ok(btn) = btn_q.get(click.entity) else {
+        return;
+    };
+    sfx.write(PlaySfxMessage::global(SfxId::UiClick));
+    if let Some(srv) = lan.discovered.get(btn.0).cloned() {
+        session.lan_join_ip = srv.addr.to_string();
+        match lan.join(&srv.addr.to_string(), settings.0.player_name.clone()) {
+            Ok(()) => {
+                session.notify(format!("Conectando a {}...", srv.world_name));
+                start_writer.write(StartWorldMessage {
+                    folder_name: "lan_cliente".into(),
+                    display_name: srv.world_name,
+                    seed: PRESET_WORLDS[0].2,
+                    creative_mode: false,
+                    is_new: true,
+                });
+            }
+            Err(e) => session.notify(e),
+        }
+    }
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct MenuClickCtx<'w, 's> {
     time: Res<'w, Time>,
@@ -582,6 +747,7 @@ struct MenuClickCtx<'w, 's> {
     progress: ResMut<'w, WorldProgress>,
     world: ResMut<'w, WorldResource>,
     clock: Res<'w, WorldClock>,
+    lan: ResMut<'w, crate::lan_plugin::LanState>,
     voxel_mats: ResMut<'w, VoxelMaterials>,
     images: ResMut<'w, Assets<Image>>,
     player_q: Query<'w, 's, &'static mut Player>,
@@ -591,6 +757,7 @@ struct MenuClickCtx<'w, 's> {
     start_writer: MessageWriter<'w, StartWorldMessage>,
     menu_writer: MessageWriter<'w, ReturnToMenuMessage>,
     exit_writer: MessageWriter<'w, AppExit>,
+    sfx: MessageWriter<'w, PlaySfxMessage>,
 }
 
 fn on_menu_button_click(
@@ -601,9 +768,13 @@ fn on_menu_button_click(
     let Ok(btn) = btn_q.get(click.entity) else {
         return;
     };
+    ctx.sfx.write(PlaySfxMessage::global(SfxId::UiClick));
     match btn.0 {
         MenuAction::OpenWorldSelect => {
             ctx.session.screen = AppScreen::WorldSelect;
+        }
+        MenuAction::OpenLanMenu => {
+            ctx.session.screen = AppScreen::LanMenu;
         }
         MenuAction::OpenSettingsFromMenu => {
             ctx.session.screen = AppScreen::Settings {
@@ -661,6 +832,68 @@ fn on_menu_button_click(
                 is_new: true,
             });
         }
+        MenuAction::LanHostAndPlay => {
+            let (folder, label, _) = PRESET_WORLDS[ctx.draft.preset_idx];
+            match ctx.lan.host(
+                voxel_core::net_lan::DEFAULT_LAN_PORT,
+                label.to_string(),
+                ctx.settings.0.player_name.clone(),
+            ) {
+                Ok(port) => {
+                    ctx.session.notify(format!("Anfitrión LAN abierto en puerto {port}"));
+                    ctx.start_writer.write(StartWorldMessage {
+                        folder_name: format!("{folder}_{}", ctx.draft.seed % 10000),
+                        display_name: label.to_string(),
+                        seed: ctx.draft.seed,
+                        creative_mode: ctx.draft.creative,
+                        is_new: true,
+                    });
+                }
+                Err(e) => ctx.session.notify(e),
+            }
+        }
+        MenuAction::LanScan => {
+            ctx.lan.discovered.clear();
+            match ctx.lan.scan(voxel_core::net_lan::DEFAULT_LAN_PORT) {
+                Ok(()) => ctx.session.notify("Buscando partidas LAN en puerto 25566..."),
+                Err(e) => ctx.session.notify(e),
+            }
+        }
+        MenuAction::LanJoinDefault => {
+            let addr = ctx.session.lan_join_ip.clone();
+            match ctx.lan.join(&addr, ctx.settings.0.player_name.clone()) {
+                Ok(()) => {
+                    ctx.session.notify(format!("Conectando a {addr}..."));
+                    ctx.start_writer.write(StartWorldMessage {
+                        folder_name: "lan_cliente".into(),
+                        display_name: format!("LAN {addr}"),
+                        seed: PRESET_WORLDS[0].2,
+                        creative_mode: false,
+                        is_new: true,
+                    });
+                }
+                Err(e) => ctx.session.notify(e),
+            }
+        }
+        MenuAction::LanDisconnect => {
+            ctx.lan.disconnect();
+            ctx.session.notify("LAN desconectado");
+        }
+        MenuAction::OpenLanFromPause => {
+            match ctx.lan.host(
+                voxel_core::net_lan::DEFAULT_LAN_PORT,
+                ctx.config.world_name.clone(),
+                ctx.settings.0.player_name.clone(),
+            ) {
+                Ok(p) => ctx.session.notify(format!("Mundo abierto a LAN (UDP {p})")),
+                Err(e) => ctx.session.notify(e),
+            }
+        }
+        MenuAction::OpenAdvancementsFromPause => {
+            ctx.session.ui_mode = UiMode::Advancements;
+            ctx.session.cursor_locked = false;
+            set_cursor_locked(&mut ctx.cursor_q, false);
+        }
         MenuAction::ToggleFullscreen => {
             let target = !ctx.settings.0.fullscreen;
             set_fullscreen(&mut ctx.window_q, &mut ctx.settings, &ctx.config, target);
@@ -693,6 +926,26 @@ fn on_menu_button_click(
         MenuAction::IncSens => {
             ctx.config.mouse_sensitivity = (ctx.config.mouse_sensitivity + 0.0004).min(0.006);
             ctx.settings.0.mouse_sensitivity = ctx.config.mouse_sensitivity;
+            let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
+        }
+        MenuAction::DecMasterVol => {
+            ctx.settings.0.master_volume = (ctx.settings.0.master_volume - 0.1).clamp(0.0, 1.0);
+            let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
+        }
+        MenuAction::IncMasterVol => {
+            ctx.settings.0.master_volume = (ctx.settings.0.master_volume + 0.1).clamp(0.0, 1.0);
+            let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
+        }
+        MenuAction::DecMusicVol => {
+            ctx.settings.0.music_volume = (ctx.settings.0.music_volume - 0.1).clamp(0.0, 1.0);
+            let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
+        }
+        MenuAction::IncMusicVol => {
+            ctx.settings.0.music_volume = (ctx.settings.0.music_volume + 0.1).clamp(0.0, 1.0);
+            let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
+        }
+        MenuAction::ToggleLocatorBar => {
+            ctx.settings.0.show_locator_bar = !ctx.settings.0.show_locator_bar;
             let _ = save_user_settings(&ctx.config.data_root, &ctx.settings.0);
         }
         MenuAction::CycleCamera => {
@@ -775,89 +1028,60 @@ fn on_menu_button_click(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct MenuRootNodes<'w, 's> {
+    main_q: Query<'w, 's, &'static mut Node, With<MainMenuRoot>>,
+    sel_q: Query<'w, 's, &'static mut Node, (With<WorldSelectRoot>, Without<MainMenuRoot>)>,
+    lan_q: Query<'w, 's, &'static mut Node, (With<LanMenuRoot>, Without<MainMenuRoot>, Without<WorldSelectRoot>)>,
+    set_q: Query<'w, 's, &'static mut Node, (With<SettingsRoot>, Without<MainMenuRoot>, Without<WorldSelectRoot>, Without<LanMenuRoot>)>,
+    pause_q: Query<'w, 's, &'static mut Node, (With<PauseRoot>, Without<MainMenuRoot>, Without<WorldSelectRoot>, Without<LanMenuRoot>, Without<SettingsRoot>)>,
+    end_q: Query<'w, 's, &'static mut Node, (With<EndingRoot>, Without<MainMenuRoot>, Without<WorldSelectRoot>, Without<LanMenuRoot>, Without<SettingsRoot>, Without<PauseRoot>)>,
+    saved_btns_q: Query<'w, 's, (&'static SavedWorldButton, &'static mut Node), (Without<MainMenuRoot>, Without<WorldSelectRoot>, Without<LanMenuRoot>, Without<SettingsRoot>, Without<PauseRoot>, Without<EndingRoot>)>,
+    lan_btns_q: Query<'w, 's, (&'static LanServerButton, &'static mut Node), (Without<MainMenuRoot>, Without<WorldSelectRoot>, Without<LanMenuRoot>, Without<SettingsRoot>, Without<PauseRoot>, Without<EndingRoot>, Without<SavedWorldButton>)>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct MenuTexts<'w, 's> {
+    addons_q: Query<'w, 's, &'static mut Text, With<AddonsBadgeText>>,
+    draft_text_q: Query<'w, 's, &'static mut Text, (With<WorldDraftLabel>, Without<AddonsBadgeText>)>,
+    saved_labels_q: Query<'w, 's, (&'static SavedWorldLabel, &'static mut Text), (Without<AddonsBadgeText>, Without<WorldDraftLabel>)>,
+    lan_status_q: Query<'w, 's, &'static mut Text, (With<LanStatusText>, Without<AddonsBadgeText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>)>,
+    lan_srv_labels_q: Query<'w, 's, (&'static LanServerLabel, &'static mut Text), (Without<AddonsBadgeText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>, Without<LanStatusText>)>,
+    settings_text_q: Query<'w, 's, &'static mut Text, (With<SettingsValuesText>, Without<AddonsBadgeText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>, Without<LanStatusText>, Without<LanServerLabel>)>,
+    pause_mode_q: Query<'w, 's, &'static mut Text, (With<PauseModeLabel>, Without<AddonsBadgeText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>, Without<LanStatusText>, Without<LanServerLabel>, Without<SettingsValuesText>)>,
+    end_stats_q: Query<'w, 's, &'static mut Text, (With<EndingStatsText>, Without<AddonsBadgeText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>, Without<LanStatusText>, Without<LanServerLabel>, Without<SettingsValuesText>, Without<PauseModeLabel>)>,
+}
+
 fn sync_menu_screens(
     session: Res<GameSession>,
     config: Res<GameConfig>,
     settings: Res<AppSettings>,
     progress: Res<WorldProgress>,
+    lan: Res<crate::lan_plugin::LanState>,
     mut draft: ResMut<NewWorldDraft>,
-    mut main_q: Query<&mut Node, With<MainMenuRoot>>,
-    mut sel_q: Query<&mut Node, (With<WorldSelectRoot>, Without<MainMenuRoot>)>,
-    mut set_q: Query<
-        &mut Node,
-        (With<SettingsRoot>, Without<MainMenuRoot>, Without<WorldSelectRoot>),
-    >,
-    mut pause_q: Query<
-        &mut Node,
-        (
-            With<PauseRoot>,
-            Without<MainMenuRoot>,
-            Without<WorldSelectRoot>,
-            Without<SettingsRoot>,
-        ),
-    >,
-    mut end_q: Query<
-        &mut Node,
-        (
-            With<EndingRoot>,
-            Without<MainMenuRoot>,
-            Without<WorldSelectRoot>,
-            Without<SettingsRoot>,
-            Without<PauseRoot>,
-        ),
-    >,
-    mut draft_text_q: Query<&mut Text, With<WorldDraftLabel>>,
-    mut saved_btns_q: Query<
-        (&SavedWorldButton, &mut Node),
-        (
-            Without<MainMenuRoot>,
-            Without<WorldSelectRoot>,
-            Without<SettingsRoot>,
-            Without<PauseRoot>,
-            Without<EndingRoot>,
-        ),
-    >,
-    mut saved_labels_q: Query<(&SavedWorldLabel, &mut Text), Without<WorldDraftLabel>>,
-    mut settings_text_q: Query<
-        &mut Text,
-        (With<SettingsValuesText>, Without<WorldDraftLabel>, Without<SavedWorldLabel>),
-    >,
-    mut pause_mode_q: Query<
-        &mut Text,
-        (
-            With<PauseModeLabel>,
-            Without<WorldDraftLabel>,
-            Without<SavedWorldLabel>,
-            Without<SettingsValuesText>,
-        ),
-    >,
-    mut end_stats_q: Query<
-        &mut Text,
-        (
-            With<EndingStatsText>,
-            Without<WorldDraftLabel>,
-            Without<SavedWorldLabel>,
-            Without<SettingsValuesText>,
-            Without<PauseModeLabel>,
-        ),
-    >,
+    mut roots: MenuRootNodes,
+    mut texts: MenuTexts,
 ) {
     let show = |b: bool| if b { Display::Flex } else { Display::None };
 
-    if let Ok(mut n) = main_q.single_mut() {
+    if let Ok(mut n) = roots.main_q.single_mut() {
         n.display = show(session.screen == AppScreen::MainMenu);
     }
+    if session.screen == AppScreen::MainMenu && let Ok(mut t) = texts.addons_q.single_mut() {
+        t.0 = format!("Add-Ons cargados: {}", session.addons_loaded);
+    }
+
     let in_sel = session.screen == AppScreen::WorldSelect;
-    if let Ok(mut n) = sel_q.single_mut() {
+    if let Ok(mut n) = roots.sel_q.single_mut() {
         n.display = show(in_sel);
     }
     if in_sel {
         let worlds = list_saved_worlds(&config.saves_dir);
         draft.saved_folders = worlds.iter().take(4).map(|w| w.folder_name.clone()).collect();
-        for (btn, mut node) in &mut saved_btns_q {
+        for (btn, mut node) in &mut roots.saved_btns_q {
             node.display = show(btn.0 < worlds.len());
         }
-        for (lbl, mut text) in &mut saved_labels_q {
+        for (lbl, mut text) in &mut texts.saved_labels_q {
             if let Some(w) = worlds.get(lbl.0) {
                 let tag = if w.dragon_defeated { " [COMPLETADO]" } else { "" };
                 text.0 = format!(
@@ -869,7 +1093,7 @@ fn sync_menu_screens(
                 );
             }
         }
-        if let Ok(mut t) = draft_text_q.single_mut() {
+        if let Ok(mut t) = texts.draft_text_q.single_mut() {
             let mode = if draft.creative { "Creativo" } else { "Supervivencia" };
             t.0 = format!(
                 "Nuevo: \"{}\"  |  Semilla: {}  |  {}",
@@ -878,54 +1102,87 @@ fn sync_menu_screens(
         }
     }
 
+    let in_lan = session.screen == AppScreen::LanMenu;
+    if let Ok(mut n) = roots.lan_q.single_mut() {
+        n.display = show(in_lan);
+    }
+    if in_lan {
+        if let Ok(mut t) = texts.lan_status_q.single_mut() {
+            t.0 = format!(
+                "Estado: {}\nDirección directa: {}  |  Partidas encontradas: {}",
+                lan.status_text(),
+                session.lan_join_ip,
+                lan.discovered.len()
+            );
+        }
+        for (btn, mut node) in &mut roots.lan_btns_q {
+            node.display = show(btn.0 < lan.discovered.len());
+        }
+        for (lbl, mut text) in &mut texts.lan_srv_labels_q {
+            if let Some(srv) = lan.discovered.get(lbl.0) {
+                text.0 = format!(
+                    "{} ({}) — {} jug — {}",
+                    srv.world_name, srv.host_name, srv.players, srv.addr
+                );
+            }
+        }
+    }
+
     let in_set = matches!(session.screen, AppScreen::Settings { .. });
-    if let Ok(mut n) = set_q.single_mut() {
+    if let Ok(mut n) = roots.set_q.single_mut() {
         n.display = show(in_set);
     }
-    if in_set && let Ok(mut t) = settings_text_q.single_mut() {
+    if in_set && let Ok(mut t) = texts.settings_text_q.single_mut() {
         t.0 = format!(
             "Pantalla completa: {}   |   Visión: {} chunks   |   FOV: {:.0}°\n\
-             Sensibilidad: {:.4}   |   Cámara: {}",
+             Sensibilidad: {:.4}   |   Cámara: {}\n\
+             Volumen Maestro: {:.0}%   |   Música: {:.0}%   |   Barra Localizadora: {}",
             if settings.0.fullscreen { "SÍ" } else { "NO" },
             config.render_distance,
             config.fov_deg,
             config.mouse_sensitivity,
             session.perspective.name(),
+            settings.0.master_volume * 100.0,
+            settings.0.music_volume * 100.0,
+            if settings.0.show_locator_bar { "SÍ" } else { "NO" },
         );
     }
 
     let in_pause = session.screen == AppScreen::Playing && session.ui_mode == UiMode::Paused;
-    if let Ok(mut n) = pause_q.single_mut() {
+    if let Ok(mut n) = roots.pause_q.single_mut() {
         n.display = show(in_pause);
     }
-    if in_pause && let Ok(mut t) = pause_mode_q.single_mut() {
+    if in_pause && let Ok(mut t) = texts.pause_mode_q.single_mut() {
         t.0 = format!(
-            "Mundo: {}  •  {}  •  {}",
+            "Mundo: {}  •  {}  •  {}  •  {}",
             config.world_name,
             progress.dimension.name(),
             if session.game_mode == GameMode::Creative {
                 "Creativo"
             } else {
                 "Supervivencia"
-            }
+            },
+            lan.status_text(),
         );
     }
 
     let in_end = session.screen == AppScreen::Ending;
-    if let Ok(mut n) = end_q.single_mut() {
+    if let Ok(mut n) = roots.end_q.single_mut() {
         n.display = show(in_end);
     }
-    if in_end && let Ok(mut t) = end_stats_q.single_mut() {
+    if in_end && let Ok(mut t) = texts.end_stats_q.single_mut() {
         let mins = (progress.play_time_secs / 60.0).floor() as u64;
         let secs = (progress.play_time_secs % 60.0).floor() as u64;
         t.0 = format!(
             "Logro desbloqueado: ¡Cazador del Vacío!\n\
              Bloques minados: {}   |   Mobs derrotados: {}\n\
-             Tiempo jugado: {:02}:{:02}   |   Inframundo: {}   |   El Fin: {}",
+             Tiempo jugado: {:02}:{:02}   |   Logros: {}/14\n\
+             Inframundo: {}   |   El Fin: {}",
             progress.blocks_mined,
             progress.mobs_defeated,
             mins,
             secs,
+            progress.unlocked_advancements.len(),
             if progress.visited_nether { "Visitado" } else { "—" },
             if progress.visited_end { "Visitado" } else { "—" },
         );

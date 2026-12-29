@@ -11,6 +11,7 @@ pub enum AppScreen {
     #[default]
     MainMenu,
     WorldSelect,
+    LanMenu,
     Settings {
         return_to_menu: bool,
     },
@@ -34,6 +35,13 @@ pub enum UiMode {
     Inventory,
     CraftingTable,
     Furnace([i32; 3]),
+    Chest([i32; 3]),
+    Enchanting([i32; 3]),
+    Anvil,
+    Trading,
+    SignEdit([i32; 3]),
+    Advancements,
+    Chat,
     Paused,
 }
 
@@ -86,7 +94,7 @@ pub struct GameConfig {
     pub mouse_sensitivity: f32,
 }
 
-/// Estado principal de pantallas, cursor y notificaciones.
+/// Estado principal de pantallas, cursor, clima, chat y notificaciones.
 #[derive(Resource, Clone, Debug)]
 pub struct GameSession {
     pub screen: AppScreen,
@@ -97,6 +105,18 @@ pub struct GameSession {
     pub cursor_locked: bool,
     pub status_banner: Option<(String, f32)>,
     pub portal_timer: f32,
+    pub weather: voxel_core::commands::WeatherKind,
+    pub weather_timer: f32,
+    pub lightning_flash: f32,
+    pub camera_shake: f32,
+    pub active_effects: Vec<voxel_core::rpg::ActiveEffect>,
+    pub chat_log: Vec<String>,
+    pub chat_input: String,
+    pub sign_input: String,
+    pub advancement_toast: Option<(voxel_core::rpg::AdvancementId, f32)>,
+    pub addons_loaded: usize,
+    pub lan_join_ip: String,
+    pub shield_blocking: bool,
 }
 
 impl Default for GameSession {
@@ -110,6 +130,18 @@ impl Default for GameSession {
             cursor_locked: false,
             status_banner: None,
             portal_timer: 0.0,
+            weather: voxel_core::commands::WeatherKind::Clear,
+            weather_timer: 180.0,
+            lightning_flash: 0.0,
+            camera_shake: 0.0,
+            active_effects: Vec::new(),
+            chat_log: vec!["Usa T o / para abrir el chat (/help para comandos).".into()],
+            chat_input: String::new(),
+            sign_input: String::new(),
+            advancement_toast: None,
+            addons_loaded: 0,
+            lan_join_ip: "127.0.0.1:25566".into(),
+            shield_blocking: false,
         }
     }
 }
@@ -118,9 +150,17 @@ impl GameSession {
     pub fn notify(&mut self, msg: impl Into<String>) {
         self.status_banner = Some((msg.into(), 3.2));
     }
+
+    pub fn push_chat(&mut self, msg: impl Into<String>) {
+        self.chat_log.push(msg.into());
+        if self.chat_log.len() > 24 {
+            let drain = self.chat_log.len() - 24;
+            self.chat_log.drain(0..drain);
+        }
+    }
 }
 
-/// Progreso persistente de campaña hacia el Final.
+/// Progreso persistente de campaña, contenedores, RPG y sincronización LAN.
 #[derive(Resource, Clone, Debug)]
 pub struct WorldProgress {
     pub dimension: DimensionId,
@@ -133,6 +173,14 @@ pub struct WorldProgress {
     pub play_time_secs: f64,
     pub visited_nether: bool,
     pub visited_end: bool,
+    pub chests: Vec<([i32; 3], voxel_core::containers::ChestState)>,
+    pub signs: Vec<([i32; 3], String)>,
+    pub respawn_pos: Option<[f32; 3]>,
+    pub last_death_pos: Option<([f32; 3], DimensionId)>,
+    pub xp_level: u32,
+    pub xp_points: u32,
+    pub unlocked_advancements: Vec<u8>,
+    pub block_edit_log: Vec<([i32; 3], u16)>,
 }
 
 impl Default for WorldProgress {
@@ -148,11 +196,46 @@ impl Default for WorldProgress {
             play_time_secs: 0.0,
             visited_nether: false,
             visited_end: false,
+            chests: Vec::new(),
+            signs: Vec::new(),
+            respawn_pos: None,
+            last_death_pos: None,
+            xp_level: 0,
+            xp_points: 0,
+            unlocked_advancements: Vec::new(),
+            block_edit_log: Vec::new(),
         }
     }
 }
 
-/// Estado interactivo del inventario gráfico (pila flotante, tooltip, cuadrícula).
+impl WorldProgress {
+    pub fn record_block_edit(&mut self, pos: [i32; 3], block_id: u16) {
+        self.block_edit_log.push((pos, block_id));
+        if self.block_edit_log.len() > 4096 {
+            let extra = self.block_edit_log.len() - 4096;
+            self.block_edit_log.drain(0..extra);
+        }
+    }
+
+    pub fn grant_xp(&mut self, amount: u32) -> bool {
+        let old_lvl = self.xp_level;
+        let (nl, np) = voxel_core::rpg::add_xp(self.xp_level, self.xp_points, amount);
+        self.xp_level = nl;
+        self.xp_points = np;
+        nl > old_lvl
+    }
+
+    pub fn unlock(&mut self, id: voxel_core::rpg::AdvancementId, session: &mut GameSession) -> bool {
+        if voxel_core::rpg::unlock_advancement(&mut self.unlocked_advancements, id) {
+            session.advancement_toast = Some((id, 4.5));
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Estado interactivo del inventario gráfico y estaciones (`Yunque`).
 #[derive(Resource, Clone, Debug, Default)]
 pub struct InventoryUiState {
     pub cursor_stack: Option<ItemStack>,
@@ -160,6 +243,37 @@ pub struct InventoryUiState {
     pub hovered_label: Option<String>,
     pub creative_tab: bool,
     pub pointer_pos: Vec2,
+    pub anvil_a: Option<ItemStack>,
+    pub anvil_b: Option<ItemStack>,
+    pub enchant_item: Option<ItemStack>,
+}
+
+/// Mensaje para reproducir un efecto de sonido procedural (global o espacial 3D).
+#[derive(Message, Clone, Debug)]
+pub struct PlaySfxMessage {
+    pub id: voxel_core::audio_synth::SfxId,
+    pub pos: Option<Vec3>,
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+impl PlaySfxMessage {
+    pub fn global(id: voxel_core::audio_synth::SfxId) -> Self {
+        Self { id, pos: None, volume: 1.0, pitch: 1.0 }
+    }
+    pub fn at(id: voxel_core::audio_synth::SfxId, pos: Vec3) -> Self {
+        Self { id, pos: Some(pos), volume: 1.0, pitch: 1.0 }
+    }
+}
+
+/// Mensaje para emitir partículas ligeras 3D.
+#[derive(Message, Clone, Debug)]
+pub struct SpawnParticlesMessage {
+    pub pos: Vec3,
+    pub color: Color,
+    pub count: u8,
+    pub spread: f32,
+    pub speed: f32,
 }
 
 /// Mensaje para iniciar o cargar un mundo desde el Menú Principal.
@@ -181,6 +295,12 @@ pub struct SwitchDimensionMessage {
 /// Mensaje para guardar y volver al Menú Principal.
 #[derive(Message, Clone, Debug)]
 pub struct ReturnToMenuMessage;
+
+/// Mensaje de red LAN saliente (edición de bloque o chat).
+#[derive(Message, Clone, Debug)]
+pub struct LanBroadcastMessage {
+    pub packet: voxel_core::net_lan::LanPacket,
+}
 
 /// Datos del jugador en ECS.
 #[derive(Component)]

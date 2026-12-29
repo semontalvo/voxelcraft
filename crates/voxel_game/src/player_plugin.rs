@@ -3,28 +3,37 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use voxel_core::DimensionId;
+use voxel_core::audio_synth::SfxId;
 use voxel_core::block::BlockId;
+use voxel_core::containers::detonate_explosion;
 use voxel_core::entities::{
     ProjectileKind, apply_mob_hit, ray_intersects_aabb, weapon_attack_damage,
 };
 use voxel_core::furnace::FurnaceState;
-use voxel_core::inventory::{ItemId, ItemStack, calculate_break_time};
+use voxel_core::inventory::{ItemId, ItemStack, calculate_break_time_ex, drop_for_block_ex};
 use voxel_core::lighting::update_light_at;
 use voxel_core::mob_skins::{SkinKind, SkinRegion};
+use voxel_core::net_lan::LanPacket;
 use voxel_core::persistence::save_user_settings;
 use voxel_core::physics::{
     MoveInput, aabb_intersects_block, raycast_voxel, raycast_voxel_ex, step_player_physics,
 };
 use voxel_core::portal::{try_activate_end_portal, try_ignite_nether_portal};
+use voxel_core::rpg::{
+    AdvancementId, ArmorSlot, EffectKind, PotionResult, add_effect, damage_stack, has_effect,
+    potion_effect, speed_multiplier, strength_bonus,
+};
 
 use crate::atlas_plugin::VoxelMaterials;
 use crate::entities_plugin::{
-    EndCrystalEntity, MobEntity, SpawnDropMessage, SpawnProjectileMessage, VoidDragonEntity,
+    EndCrystalEntity, MobEntity, SpawnDropMessage, SpawnProjectileMessage, SpawnXpOrbMessage,
+    VoidDragonEntity,
 };
 use crate::mesh_helpers::{build_block_mini_mesh, build_item_quad_mesh, build_uv_box_mesh};
 use crate::state::{
-    AppScreen, CameraPerspective, GameConfig, GameMode, GameSession, InventoryUiState, Player,
-    PlayerCamera, SwitchDimensionMessage, UiMode, WorldProgress,
+    AppScreen, CameraPerspective, GameConfig, GameMode, GameSession, InventoryUiState,
+    LanBroadcastMessage, PlaySfxMessage, Player, PlayerCamera, SpawnParticlesMessage,
+    SwitchDimensionMessage, UiMode, WorldProgress,
 };
 use crate::window_plugin::AppSettings;
 use crate::world_plugin::WorldResource;
@@ -42,7 +51,13 @@ struct AvatarLimb {
 }
 
 #[derive(Component)]
+struct AvatarArmorPart(ArmorSlot);
+
+#[derive(Component)]
 struct ViewmodelArm;
+
+#[derive(Component)]
+struct ViewmodelShield;
 
 #[derive(Component)]
 struct ViewmodelHeldItem {
@@ -104,11 +119,17 @@ fn spawn_player_and_avatar(
         perceptual_roughness: 0.72,
         ..default()
     });
+    let shield_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.56, 0.42, 0.24),
+        metallic: 0.25,
+        perceptual_roughness: 0.65,
+        ..default()
+    });
     commands.insert_resource(HeldItemAssets {
         quad_mat: quad_mat.clone(),
     });
 
-    // Cámara principal con Viewmodel de 1ª persona (brazo + ítem en mano)
+    // Cámara principal con Viewmodel de 1ª persona (brazo + ítem en mano + escudo secundario)
     commands
         .spawn((
             Camera3d::default(),
@@ -149,6 +170,13 @@ fn spawn_player_and_avatar(
                 ViewmodelArm,
             ));
             cam.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.32, 0.44, 0.06))),
+                MeshMaterial3d(shield_mat),
+                Transform::from_xyz(-0.46, -0.36, -0.56),
+                Visibility::Hidden,
+                ViewmodelShield,
+            ));
+            cam.spawn((
                 Mesh3d(meshes.add(build_block_mini_mesh(BlockId::GRASS_BLOCK, 0.28))),
                 MeshMaterial3d(voxel_mats.drop_block_mat.clone()),
                 Transform::from_xyz(0.42, -0.26, -0.62)
@@ -158,7 +186,16 @@ fn spawn_player_and_avatar(
             ));
         });
 
-    // Personaje voxel 3D articulado (visible en 3ª persona con F5)
+    let new_armor_mat = |mats: &mut Assets<StandardMaterial>| {
+        mats.add(StandardMaterial {
+            base_color: Color::srgb(0.76, 0.78, 0.82),
+            metallic: 0.45,
+            perceptual_roughness: 0.42,
+            ..default()
+        })
+    };
+
+    // Personaje voxel 3D articulado (visible en 3ª persona con F5) + overlays de armadura
     commands
         .spawn((
             Transform::from_xyz(player.body.pos[0], player.body.pos[1], player.body.pos[2]),
@@ -177,6 +214,14 @@ fn spawn_player_and_avatar(
                 MeshMaterial3d(skin_mat.clone()),
                 Transform::from_xyz(0.0, 1.56, 0.0),
             ));
+            // Casco overlay
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.52, 0.52, 0.52))),
+                MeshMaterial3d(new_armor_mat(&mut materials)),
+                Transform::from_xyz(0.0, 1.57, 0.0),
+                Visibility::Hidden,
+                AvatarArmorPart(ArmorSlot::Head),
+            ));
             // Torso
             p.spawn((
                 Mesh3d(meshes.add(build_uv_box_mesh(
@@ -187,6 +232,30 @@ fn spawn_player_and_avatar(
                 ))),
                 MeshMaterial3d(skin_mat.clone()),
                 Transform::from_xyz(0.0, 1.00, 0.0),
+            ));
+            // Peto overlay
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.52, 0.70, 0.30))),
+                MeshMaterial3d(new_armor_mat(&mut materials)),
+                Transform::from_xyz(0.0, 1.00, 0.0),
+                Visibility::Hidden,
+                AvatarArmorPart(ArmorSlot::Chest),
+            ));
+            // Pantalones overlay
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.50, 0.42, 0.28))),
+                MeshMaterial3d(new_armor_mat(&mut materials)),
+                Transform::from_xyz(0.0, 0.48, 0.0),
+                Visibility::Hidden,
+                AvatarArmorPart(ArmorSlot::Legs),
+            ));
+            // Botas overlay
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.50, 0.22, 0.28))),
+                MeshMaterial3d(new_armor_mat(&mut materials)),
+                Transform::from_xyz(0.0, 0.12, 0.0),
+                Visibility::Hidden,
+                AvatarArmorPart(ArmorSlot::Feet),
             ));
             // Brazos
             for (x, s, is_r) in [(-0.34, -1.0, false), (0.34, 1.0, true)] {
@@ -254,6 +323,16 @@ fn handle_ui_and_mode_keys(
         return;
     }
 
+    // En modo Chat o SignEdit solo Esc cierra el editor; el resto lo consume el lector de texto.
+    if matches!(session.ui_mode, UiMode::Chat | UiMode::SignEdit(_)) {
+        if keys.just_pressed(KeyCode::Escape) {
+            session.ui_mode = UiMode::Playing;
+            session.cursor_locked = true;
+            set_cursor_locked(&mut cursor_q, true);
+        }
+        return;
+    }
+
     if keys.just_pressed(KeyCode::F3) {
         session.show_debug = !session.show_debug;
     }
@@ -277,7 +356,17 @@ fn handle_ui_and_mode_keys(
                 session.cursor_locked = false;
                 set_cursor_locked(&mut cursor_q, false);
             }
-            UiMode::Paused | UiMode::Inventory | UiMode::CraftingTable | UiMode::Furnace(_) => {
+            UiMode::Paused
+            | UiMode::Inventory
+            | UiMode::CraftingTable
+            | UiMode::Furnace(_)
+            | UiMode::Chest(_)
+            | UiMode::Enchanting(_)
+            | UiMode::Anvil
+            | UiMode::Trading
+            | UiMode::Advancements
+            | UiMode::Chat
+            | UiMode::SignEdit(_) => {
                 if let Ok(mut p) = player_q.single_mut() {
                     return_cursor_and_grid_to_inv(&mut p.inventory, &mut inv_ui);
                 }
@@ -299,7 +388,13 @@ fn handle_ui_and_mode_keys(
                 inv_ui.creative_tab = session.game_mode == GameMode::Creative;
                 set_cursor_locked(&mut cursor_q, false);
             }
-            UiMode::Inventory | UiMode::CraftingTable | UiMode::Furnace(_) => {
+            UiMode::Inventory
+            | UiMode::CraftingTable
+            | UiMode::Furnace(_)
+            | UiMode::Chest(_)
+            | UiMode::Enchanting(_)
+            | UiMode::Anvil
+            | UiMode::Trading => {
                 if let Ok(mut p) = player_q.single_mut() {
                     return_cursor_and_grid_to_inv(&mut p.inventory, &mut inv_ui);
                 }
@@ -307,8 +402,46 @@ fn handle_ui_and_mode_keys(
                 session.cursor_locked = true;
                 set_cursor_locked(&mut cursor_q, true);
             }
-            UiMode::Paused => {}
+            UiMode::Paused | UiMode::Advancements | UiMode::Chat | UiMode::SignEdit(_) => {}
         }
+    }
+
+    if keys.just_pressed(KeyCode::KeyL) {
+        match session.ui_mode {
+            UiMode::Playing => {
+                session.ui_mode = UiMode::Advancements;
+                session.cursor_locked = false;
+                set_cursor_locked(&mut cursor_q, false);
+            }
+            UiMode::Advancements => {
+                session.ui_mode = UiMode::Playing;
+                session.cursor_locked = true;
+                set_cursor_locked(&mut cursor_q, true);
+            }
+            _ => {}
+        }
+    }
+
+    if keys.just_pressed(KeyCode::KeyB) && session.ui_mode == UiMode::Playing {
+        settings.0.show_locator_bar = !settings.0.show_locator_bar;
+        let _ = save_user_settings(&config.data_root, &settings.0);
+        session.notify(if settings.0.show_locator_bar {
+            "Barra localizadora activada"
+        } else {
+            "Barra localizadora oculta"
+        });
+    }
+
+    if keys.just_pressed(KeyCode::KeyF)
+        && session.ui_mode == UiMode::Playing
+        && let Ok(mut p) = player_q.single_mut()
+    {
+        let idx = p.inventory.selected_hotbar;
+        let main = p.inventory.slots[idx].take();
+        let off = p.inventory.offhand.take();
+        p.inventory.slots[idx] = off;
+        p.inventory.offhand = main;
+        session.notify("Mano principal y secundaria intercambiadas");
     }
 
     if keys.just_pressed(KeyCode::KeyG)
@@ -319,7 +452,7 @@ fn handle_ui_and_mode_keys(
             GameMode::Survival => {
                 session.game_mode = GameMode::Creative;
                 p.inventory.populate_creative_hotbar();
-                session.notify("Modo Creativo activado (F para volar)");
+                session.notify("Modo Creativo activado (V o doble Espacio para volar)");
             }
             GameMode::Creative => {
                 session.game_mode = GameMode::Survival;
@@ -329,7 +462,7 @@ fn handle_ui_and_mode_keys(
         }
     }
 
-    if keys.just_pressed(KeyCode::KeyF)
+    if keys.just_pressed(KeyCode::KeyV)
         && session.ui_mode == UiMode::Playing
         && session.game_mode == GameMode::Creative
         && let Ok(mut p) = player_q.single_mut()
@@ -355,6 +488,15 @@ pub fn return_cursor_and_grid_to_inv(
         if let Some(st) = inv.craft_grid[i].take() {
             inv.add_item(st.item, st.count);
         }
+    }
+    if let Some(st) = inv_ui.anvil_a.take() {
+        inv.add_item(st.item, st.count);
+    }
+    if let Some(st) = inv_ui.anvil_b.take() {
+        inv.add_item(st.item, st.count);
+    }
+    if let Some(st) = inv_ui.enchant_item.take() {
+        inv.add_item(st.item, st.count);
     }
     inv_ui.hovered_item = None;
     inv_ui.hovered_label = None;
@@ -402,18 +544,21 @@ fn player_move_and_physics(
     keys: Res<ButtonInput<KeyCode>>,
     config: Res<GameConfig>,
     mut session: ResMut<GameSession>,
-    world: Res<WorldResource>,
+    mut progress: ResMut<WorldProgress>,
+    mut world: ResMut<WorldResource>,
     mut player_q: Query<&mut Player>,
     mut cam_q: Query<(&mut Transform, &mut Projection), With<PlayerCamera>>,
+    mut last_plate: Local<Option<[i32; 3]>>,
 ) {
     let dt = time.delta_secs();
     let elapsed = time.elapsed_secs();
 
-    // Panorama aéreo en vivo para Menú Principal / Selector / Ajustes desde menú
+    // Panorama aéreo en vivo para Menú Principal / Selector / LAN / Ajustes desde menú
     let in_menu_panorama = matches!(
         session.screen,
         AppScreen::MainMenu
             | AppScreen::WorldSelect
+            | AppScreen::LanMenu
             | AppScreen::Settings {
                 return_to_menu: true
             }
@@ -466,18 +611,19 @@ fn player_move_and_physics(
             right -= 1.0;
         }
 
-        // Arena de almas ralentiza el movimiento al 55%
+        // Arena de almas ralentiza el movimiento al 55%; poción de velocidad lo multiplica.
         let under = world.data.get_block(
             player.body.pos[0].floor() as i32,
             (player.body.pos[1] - 0.15).floor() as i32,
             player.body.pos[2].floor() as i32,
         );
         let slow = if under == BlockId::SOUL_SAND { 0.55 } else { 1.0 };
+        let speed_boost = speed_multiplier(&session.active_effects);
 
         let sin_y = player.yaw.sin();
         let cos_y = player.yaw.cos();
-        let wish_x = (-sin_y * fwd + cos_y * right) * slow;
-        let wish_z = (-cos_y * fwd - sin_y * right) * slow;
+        let wish_x = (-sin_y * fwd + cos_y * right) * slow * speed_boost;
+        let wish_z = (-cos_y * fwd - sin_y * right) * slow * speed_boost;
 
         let input = MoveInput {
             wish_x,
@@ -492,16 +638,67 @@ fn player_move_and_physics(
         if player.body.on_ground && h_speed > 0.3 {
             player.walk_anim += dt * h_speed * 2.1;
         }
+
+        // Placa de presión redstone bajo los pies
+        let feet_pos = [
+            player.body.pos[0].floor() as i32,
+            player.body.pos[1].floor() as i32,
+            player.body.pos[2].floor() as i32,
+        ];
+        let at_feet = world.data.get_block(feet_pos[0], feet_pos[1], feet_pos[2]);
+        let current_plate = if at_feet == BlockId::PRESSURE_PLATE || at_feet == BlockId::PRESSURE_PLATE_ON {
+            Some(feet_pos)
+        } else {
+            None
+        };
+        if *last_plate != current_plate {
+            if let Some(prev) = *last_plate
+                && world.data.get_block(prev[0], prev[1], prev[2]) == BlockId::PRESSURE_PLATE_ON
+            {
+                world.data.set_block(prev[0], prev[1], prev[2], BlockId::PRESSURE_PLATE);
+                let res = voxel_core::redstone::update_redstone_network(&mut world.data, prev, 16);
+                for ch in res.changed_positions {
+                    world.pending_updates.push_with_neighbors(ch);
+                }
+            }
+            if let Some(cur) = current_plate
+                && world.data.get_block(cur[0], cur[1], cur[2]) == BlockId::PRESSURE_PLATE
+            {
+                world.data.set_block(cur[0], cur[1], cur[2], BlockId::PRESSURE_PLATE_ON);
+                let res = voxel_core::redstone::update_redstone_network(&mut world.data, cur, 16);
+                for ch in res.changed_positions {
+                    world.pending_updates.push_with_neighbors(ch);
+                }
+                if res.activated_mechanism {
+                    progress.unlock(AdvancementId::Engineer, &mut session);
+                }
+            }
+            *last_plate = current_plate;
+        }
+
         if fall_dmg > 0.0 && session.game_mode == GameMode::Survival {
-            player.health = (player.health - fall_dmg).max(0.0);
+            let final_dmg = player.inventory.absorb_damage(fall_dmg, (elapsed * 100.0) as u32);
+            player.health = (player.health - final_dmg).max(0.0);
+            session.camera_shake = session.camera_shake.max(0.22);
             if player.health <= 0.0 {
-                respawn_player(&mut player, &world);
+                respawn_player(&mut player, &world, &mut progress);
                 session.notify("¡Has muerto por caída! Reapareciendo...");
             }
         }
     }
 
-    let eye = Vec3::from_array(player.body.eye_pos());
+    let shake = session.camera_shake;
+    let shake_off = if shake > 0.005 {
+        Vec3::new(
+            (elapsed * 47.0).sin() * shake * 0.22,
+            (elapsed * 59.0).cos() * shake * 0.22,
+            0.0,
+        )
+    } else {
+        Vec3::ZERO
+    };
+
+    let eye = Vec3::from_array(player.body.eye_pos()) + shake_off;
     let look_rot = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
     let forward = look_rot * -Vec3::Z;
 
@@ -551,9 +748,10 @@ fn handle_portals_and_hazards(
     keys: Res<ButtonInput<KeyCode>>,
     world: Res<WorldResource>,
     mut session: ResMut<GameSession>,
-    progress: Res<WorldProgress>,
+    mut progress: ResMut<WorldProgress>,
     mut player_q: Query<&mut Player>,
     mut dim_writer: MessageWriter<SwitchDimensionMessage>,
+    mut sfx_writer: MessageWriter<PlaySfxMessage>,
     mut cursor_q: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if session.screen != AppScreen::Playing || session.ui_mode != UiMode::Playing {
@@ -571,13 +769,20 @@ fn handle_portals_and_hazards(
         .data
         .get_block(px, (player.body.pos[1] - 0.15).floor() as i32, pz);
 
-    // Daño leve por bloque de magma (evitable agachándose)
+    // Daño por lava/fuego/magma (anulado con Resistencia al fuego)
+    let fire_res = has_effect(&session.active_effects, EffectKind::FireResistance);
     let sneaking = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if under == BlockId::MAGMA_BLOCK && !sneaking && session.game_mode == GameMode::Survival {
+    let burning_hazard = inside == BlockId::LAVA
+        || inside == BlockId::FIRE
+        || (under == BlockId::MAGMA_BLOCK && !sneaking);
+    if burning_hazard && !fire_res && session.game_mode == GameMode::Survival {
         player.magma_tick_accum += dt;
         if player.magma_tick_accum >= 0.65 {
             player.magma_tick_accum = 0.0;
-            player.health = (player.health - 1.0).max(0.0);
+            let raw = if inside == BlockId::LAVA { 4.0 } else { 1.0 };
+            let dmg = player.inventory.absorb_damage(raw, (time.elapsed_secs() * 100.0) as u32);
+            player.health = (player.health - dmg).max(0.0);
+            sfx_writer.write(PlaySfxMessage::global(SfxId::PlayerHurt));
         }
     } else {
         player.magma_tick_accum = 0.0;
@@ -591,8 +796,10 @@ fn handle_portals_and_hazards(
             let target = if progress.dimension == DimensionId::Nether {
                 DimensionId::Overworld
             } else {
+                progress.unlock(AdvancementId::Nether, &mut session);
                 DimensionId::Nether
             };
+            sfx_writer.write(PlaySfxMessage::global(SfxId::Portal));
             dim_writer.write(SwitchDimensionMessage { target });
         }
     } else if inside == BlockId::END_PORTAL
@@ -604,6 +811,7 @@ fn handle_portals_and_hazards(
             session.cursor_locked = false;
             set_cursor_locked(&mut cursor_q, false);
         } else if progress.dimension != DimensionId::End {
+            sfx_writer.write(PlaySfxMessage::global(SfxId::Portal));
             dim_writer.write(SwitchDimensionMessage {
                 target: DimensionId::End,
             });
@@ -613,13 +821,21 @@ fn handle_portals_and_hazards(
     }
 }
 
-fn respawn_player(player: &mut Player, world: &WorldResource) {
-    let y = world
-        .data
-        .get_chunk(0, 0)
-        .map(|c| c.surface_solid_y(8, 8) + 2)
-        .unwrap_or(90);
-    player.body.pos = [8.5, y as f32, 8.5];
+fn respawn_player(player: &mut Player, world: &WorldResource, progress: &mut WorldProgress) {
+    progress.last_death_pos = Some((player.body.pos, progress.dimension));
+    let spawn = if progress.dimension == DimensionId::Overworld
+        && let Some(bed) = progress.respawn_pos
+    {
+        bed
+    } else {
+        let y = world
+            .data
+            .get_chunk(0, 0)
+            .map(|c| c.surface_solid_y(8, 8) + 2)
+            .unwrap_or(90);
+        [8.5, y as f32, 8.5]
+    };
+    player.body.pos = spawn;
     player.body.vel = [0.0; 3];
     player.body.fall_distance = 0.0;
     player.health = 20.0;
@@ -687,6 +903,7 @@ fn player_drop_item_key(
         item: stack.item,
         count: 1,
         durability: stack.durability,
+        enchants: stack.enchants,
     };
     player.inventory.consume_selected(1);
 
@@ -704,20 +921,89 @@ fn player_drop_item_key(
     });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct PlayerActionCtx<'w, 's> {
+    clock: ResMut<'w, crate::atmosphere_plugin::WorldClock>,
+    session: ResMut<'w, GameSession>,
+    progress: ResMut<'w, WorldProgress>,
+    world: ResMut<'w, WorldResource>,
+    cursor_q: Query<'w, 's, &'static mut CursorOptions, With<PrimaryWindow>>,
+    drop_writer: MessageWriter<'w, SpawnDropMessage>,
+    proj_writer: MessageWriter<'w, SpawnProjectileMessage>,
+    xp_writer: MessageWriter<'w, SpawnXpOrbMessage>,
+    particles: MessageWriter<'w, SpawnParticlesMessage>,
+    sfx: MessageWriter<'w, PlaySfxMessage>,
+    lan: MessageWriter<'w, LanBroadcastMessage>,
+}
+
+fn broadcast_block_edit(ctx: &mut PlayerActionCtx, pos: [i32; 3], block_id: BlockId) {
+    ctx.progress.record_block_edit(pos, block_id.0);
+    ctx.lan.write(LanBroadcastMessage {
+        packet: LanPacket::BlockEdit {
+            dimension: ctx.progress.dimension,
+            pos,
+            block_id: block_id.0,
+        },
+    });
+}
+
+fn detonate_tnt_chain(ctx: &mut PlayerActionCtx, center: [f32; 3], radius: f32) {
+    let mut queue = vec![(center, radius)];
+    let mut count = 0usize;
+    while let Some((c, r)) = queue.pop() {
+        let exp = detonate_explosion(&mut ctx.world.data, c, r);
+        for (idx, (bpos, bid)) in exp.broken_blocks.iter().enumerate() {
+            broadcast_block_edit(ctx, *bpos, BlockId::AIR);
+            if *bid == BlockId::CHEST
+                && let Some(pos_i) = ctx.progress.chests.iter().position(|(p, _)| p == bpos)
+            {
+                let (_, mut chest) = ctx.progress.chests.swap_remove(pos_i);
+                for st in chest.drain_all() {
+                    ctx.drop_writer.write(SpawnDropMessage {
+                        pos: [bpos[0] as f32 + 0.5, bpos[1] as f32 + 0.5, bpos[2] as f32 + 0.5],
+                        vel: [0.0, 2.5, 0.0],
+                        stack: st,
+                    });
+                }
+            } else if idx % 2 == 0
+                && let Some((item, drop_cnt)) = voxel_core::inventory::drop_for_block_ex(*bid, None, idx as u32)
+            {
+                ctx.drop_writer.write(SpawnDropMessage {
+                    pos: [bpos[0] as f32 + 0.5, bpos[1] as f32 + 0.5, bpos[2] as f32 + 0.5],
+                    vel: [((idx as f32 * 1.9).sin()) * 2.0, 3.0, ((idx as f32 * 2.7).cos()) * 2.0],
+                    stack: ItemStack::new(item, drop_cnt),
+                });
+            }
+            count += 1;
+        }
+        for tpos in exp.chain_tnt {
+            broadcast_block_edit(ctx, tpos, BlockId::AIR);
+            queue.push(([tpos[0] as f32 + 0.5, tpos[1] as f32 + 0.5, tpos[2] as f32 + 0.5], 4.2));
+        }
+        ctx.particles.write(SpawnParticlesMessage {
+            pos: Vec3::from_array(c),
+            color: Color::srgb(1.0, 0.58, 0.18),
+            count: 26,
+            spread: 1.8,
+            speed: 5.8,
+        });
+        if count > 256 {
+            break;
+        }
+    }
+    ctx.sfx.write(PlaySfxMessage::at(SfxId::Explosion, Vec3::from_array(center)));
+    ctx.session.camera_shake = ctx.session.camera_shake.max(0.7);
+}
+
 fn player_raycast_and_actions(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
-    mut session: ResMut<GameSession>,
-    mut progress: ResMut<WorldProgress>,
-    mut world: ResMut<WorldResource>,
     mut player_q: Query<&mut Player>,
     mut mobs_q: Query<(Entity, &mut MobEntity)>,
     mut crystals_q: Query<&mut EndCrystalEntity>,
     mut dragons_q: Query<&mut VoidDragonEntity>,
-    mut cursor_q: Query<&mut CursorOptions, With<PrimaryWindow>>,
     mut commands: Commands,
-    mut drop_writer: MessageWriter<SpawnDropMessage>,
-    mut proj_writer: MessageWriter<SpawnProjectileMessage>,
+    mut ctx: PlayerActionCtx,
 ) {
     let Ok(mut player) = player_q.single_mut() else {
         return;
@@ -726,14 +1012,15 @@ fn player_raycast_and_actions(
     player.action_cooldown = (player.action_cooldown - dt).max(0.0);
     player.swing_timer = (player.swing_timer - dt).max(0.0);
 
-    if session.screen != AppScreen::Playing
-        || session.ui_mode != UiMode::Playing
-        || !session.cursor_locked
+    if ctx.session.screen != AppScreen::Playing
+        || ctx.session.ui_mode != UiMode::Playing
+        || !ctx.session.cursor_locked
     {
         player.target_block = None;
         player.target_normal = None;
         player.breaking_block = None;
         player.break_progress = 0.0;
+        ctx.session.shield_blocking = false;
         return;
     }
 
@@ -741,13 +1028,19 @@ fn player_raycast_and_actions(
     let rot = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
     let forward = rot * -Vec3::Z;
     let dir = [forward.x, forward.y, forward.z];
-    let hit = raycast_voxel(&world.data, eye, dir, REACH_DISTANCE);
+    let hit = raycast_voxel(&ctx.world.data, eye, dir, REACH_DISTANCE);
 
     player.target_block = hit.map(|h| h.block);
     player.target_normal = hit.map(|h| h.normal);
 
-    let creative = session.game_mode == GameMode::Creative;
-    let held = player.inventory.selected_item();
+    let creative = ctx.session.game_mode == GameMode::Creative;
+    let held_stack = player.inventory.selected_stack();
+    let held = held_stack.map(|s| s.item);
+    let roll = (time.elapsed_secs_f64() * 100_000.0) as u32;
+
+    // Bloqueo con escudo en mano secundaria (mantener clic derecho)
+    ctx.session.shield_blocking = mouse.pressed(MouseButton::Right)
+        && player.inventory.offhand.is_some_and(|s| s.item == ItemId::SHIELD);
 
     // --- 1. Combate cuerpo a cuerpo (Cristales, Dragón del Vacío y Mobs) ---
     if mouse.just_pressed(MouseButton::Left) {
@@ -761,7 +1054,7 @@ fn player_raycast_and_actions(
             let (min, max) = c.sim.aabb();
             if ray_intersects_aabb(eye, dir, MELEE_REACH + 1.0, min, max).is_some() {
                 c.sim.alive = false;
-                progress.end_crystals_alive.retain(|&p| {
+                ctx.progress.end_crystals_alive.retain(|&p| {
                     (p[0] as f32 + 0.5 - c.sim.pos[0]).abs() > 0.5
                         || (p[2] as f32 + 0.5 - c.sim.pos[2]).abs() > 0.5
                 });
@@ -770,20 +1063,30 @@ fn player_raycast_and_actions(
                         d.0.apply_hit(15.0);
                     }
                 }
-                session.notify("¡Cristal del Vacío destruido!");
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::Explosion, Vec3::from_array(c.sim.pos)));
+                ctx.session.notify("¡Cristal del Vacío destruido!");
                 player.action_cooldown = 0.25;
                 return;
             }
         }
 
+        let sharp_bonus = held_stack
+            .map(|s| s.enchants.sharpness as f32 * 1.25)
+            .unwrap_or(0.0);
+        let str_bonus = strength_bonus(&ctx.session.active_effects);
+
         // 1b. Dragón del Vacío
         for mut d in &mut dragons_q {
             let (min, max) = d.0.aabb();
             if ray_intersects_aabb(eye, dir, MELEE_REACH + 1.5, min, max).is_some() {
-                let dmg = weapon_attack_damage(held) + 2.0;
+                let dmg = weapon_attack_damage(held) + 2.0 + sharp_bonus + str_bonus;
                 d.0.apply_hit(dmg);
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::Hit, Vec3::from_array(d.0.pos)));
                 if !creative {
-                    player.inventory.damage_selected_tool();
+                    let slot = player.inventory.selected_hotbar;
+                    if damage_stack(&mut player.inventory.slots[slot], 1, roll) {
+                        ctx.sfx.write(PlaySfxMessage::global(SfxId::ToolBreak));
+                    }
                 }
                 player.action_cooldown = 0.25;
                 return;
@@ -806,24 +1109,45 @@ fn player_raycast_and_actions(
         if let Some((mob_ent, _)) = closest
             && let Ok((_, mut mob)) = mobs_q.get_mut(mob_ent)
         {
-            let dmg = weapon_attack_damage(held);
+            let dmg = weapon_attack_damage(held) + sharp_bonus + str_bonus;
             let died = apply_mob_hit(&mut mob.0, dmg, dir);
+            ctx.sfx.write(PlaySfxMessage::at(SfxId::Hit, Vec3::from_array(mob.0.pos)));
+            ctx.particles.write(SpawnParticlesMessage {
+                pos: Vec3::new(mob.0.pos[0], mob.0.pos[1] + 0.9, mob.0.pos[2]),
+                color: Color::srgb(0.92, 0.28, 0.24),
+                count: 6,
+                spread: 0.4,
+                speed: 2.6,
+            });
             if !creative {
-                player.inventory.damage_selected_tool();
+                let slot = player.inventory.selected_hotbar;
+                if damage_stack(&mut player.inventory.slots[slot], 1, roll) {
+                    ctx.sfx.write(PlaySfxMessage::global(SfxId::ToolBreak));
+                }
                 player.hunger_tick_accum += 0.2;
             }
             if died {
-                progress.mobs_defeated += 1;
+                ctx.progress.mobs_defeated += 1;
+                if mob.0.kind.is_hostile() {
+                    ctx.progress.unlock(AdvancementId::MonsterHunter, &mut ctx.session);
+                }
+                let xp = mob.0.kind.xp_reward();
+                if xp > 0 {
+                    ctx.xp_writer.write(SpawnXpOrbMessage {
+                        pos: [mob.0.pos[0], mob.0.pos[1] + 0.5, mob.0.pos[2]],
+                        value: xp,
+                    });
+                }
                 let seed = (time.elapsed_secs_f64() * 10_000.0) as u64;
                 for stack in mob.0.kind.drop_table(seed) {
-                    drop_writer.write(SpawnDropMessage {
+                    ctx.drop_writer.write(SpawnDropMessage {
                         pos: [mob.0.pos[0], mob.0.pos[1] + 0.5, mob.0.pos[2]],
                         vel: [dir[0] * 1.4, 3.2, dir[2] * 1.4],
                         stack,
                     });
                 }
                 commands.entity(mob_ent).despawn();
-                session.notify(format!("¡{} derrotado!", mob.0.kind.name()));
+                ctx.session.notify(format!("¡{} derrotado!", mob.0.kind.name()));
             }
             player.action_cooldown = 0.25;
             return;
@@ -836,48 +1160,90 @@ fn player_raycast_and_actions(
     {
         player.swing_timer = 0.22;
         let target = h.block;
-        let block = world.data.get_block(target[0], target[1], target[2]);
+        let block = ctx.world.data.get_block(target[0], target[1], target[2]);
 
-        if let Some(break_time) = calculate_break_time(block, held, creative) {
+        if let Some(break_time) = calculate_break_time_ex(block, held_stack.as_ref(), creative) {
             if player.breaking_block != Some(target) {
                 player.breaking_block = Some(target);
                 player.break_progress = 0.0;
             }
             player.break_progress += dt / break_time;
             if player.break_progress >= 1.0 && player.action_cooldown <= 0.0 {
-                let old = world
+                let old = ctx
+                    .world
                     .data
                     .set_block(target[0], target[1], target[2], BlockId::AIR);
                 update_light_at(
-                    &mut world.data,
+                    &mut ctx.world.data,
                     target[0],
                     target[1],
                     target[2],
                     old,
                     BlockId::AIR,
                 );
-                world.pending_updates.push_with_neighbors(target);
-                progress.blocks_mined += 1;
+                ctx.world.pending_updates.push_with_neighbors(target);
+                broadcast_block_edit(&mut ctx, target, BlockId::AIR);
+                ctx.progress.blocks_mined += 1;
+
+                let bcenter = Vec3::new(target[0] as f32 + 0.5, target[1] as f32 + 0.5, target[2] as f32 + 0.5);
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::BlockBreak, bcenter));
+                ctx.particles.write(SpawnParticlesMessage {
+                    pos: bcenter,
+                    color: Color::srgb(0.75, 0.72, 0.65),
+                    count: 8,
+                    spread: 0.45,
+                    speed: 2.8,
+                });
 
                 if (old == BlockId::FURNACE || old == BlockId::FURNACE_LIT)
-                    && let Some(mut fstate) = world.furnaces.remove(&target)
+                    && let Some(mut fstate) = ctx.world.furnaces.remove(&target)
                 {
                     for stack in fstate.drain_all() {
-                        drop_writer.write(SpawnDropMessage {
-                            pos: [
-                                target[0] as f32 + 0.5,
-                                target[1] as f32 + 0.5,
-                                target[2] as f32 + 0.5,
-                            ],
+                        ctx.drop_writer.write(SpawnDropMessage {
+                            pos: bcenter.to_array(),
                             vel: [0.0, 2.8, 0.0],
                             stack,
                         });
                     }
                 }
+                if old == BlockId::CHEST
+                    && let Some(ci) = ctx.progress.chests.iter().position(|(p, _)| *p == target)
+                {
+                    let (_, mut cstate) = ctx.progress.chests.swap_remove(ci);
+                    for stack in cstate.drain_all() {
+                        ctx.drop_writer.write(SpawnDropMessage {
+                            pos: bcenter.to_array(),
+                            vel: [0.0, 2.8, 0.0],
+                            stack,
+                        });
+                    }
+                }
+                if old == BlockId::SIGN {
+                    ctx.progress.signs.retain(|(p, _)| *p != target);
+                }
+
+                // Logros por recolección de bloques clave
+                match old {
+                    BlockId::OAK_LOG => {
+                        ctx.progress.unlock(AdvancementId::FirstSteps, &mut ctx.session);
+                    }
+                    BlockId::STONE | BlockId::COBBLESTONE => {
+                        ctx.progress.unlock(AdvancementId::StoneAge, &mut ctx.session);
+                    }
+                    BlockId::DIAMOND_ORE => {
+                        ctx.progress.unlock(AdvancementId::Diamonds, &mut ctx.session);
+                    }
+                    BlockId::WHEAT_2 | BlockId::CARROT_1 => {
+                        ctx.progress.unlock(AdvancementId::Farmer, &mut ctx.session);
+                    }
+                    _ => {}
+                }
 
                 if !creative {
-                    if let Some((drop_item, drop_count)) = ItemId::drop_for_block(old, held) {
-                        drop_writer.write(SpawnDropMessage {
+                    if let Some((drop_item, drop_count)) =
+                        drop_for_block_ex(old, held_stack.as_ref(), roll)
+                    {
+                        ctx.drop_writer.write(SpawnDropMessage {
                             pos: [
                                 target[0] as f32 + 0.5,
                                 target[1] as f32 + 0.45,
@@ -887,7 +1253,10 @@ fn player_raycast_and_actions(
                             stack: ItemStack::new(drop_item, drop_count),
                         });
                     }
-                    player.inventory.damage_selected_tool();
+                    let slot = player.inventory.selected_hotbar;
+                    if damage_stack(&mut player.inventory.slots[slot], 1, roll) {
+                        ctx.sfx.write(PlaySfxMessage::global(SfxId::ToolBreak));
+                    }
                     player.hunger_tick_accum += 0.25;
                 }
                 player.breaking_block = None;
@@ -903,35 +1272,230 @@ fn player_raycast_and_actions(
         player.break_progress = 0.0;
     }
 
-    // --- 3. Botón derecho: mesa / horno / pedernal / ojo del vacío / arco / cubos / comida / bloque ---
+    // --- 3. Botón derecho: entidades, estaciones, redstone, items y colocación ---
     if mouse.just_pressed(MouseButton::Right) {
         player.swing_timer = 0.22;
 
+        // 3a. Interacción directa con mobs (Esquilar oveja, domar/sentar lobo, comerciar con aldeano)
+        let mut hit_mob: Option<(Entity, f32)> = None;
+        for (ent, mob) in &mobs_q {
+            if mob.0.dead {
+                continue;
+            }
+            let (min, max) = mob.0.aabb();
+            if let Some(t) = ray_intersects_aabb(eye, dir, MELEE_REACH, min, max)
+                && hit_mob.is_none_or(|(_, best)| t < best)
+            {
+                hit_mob = Some((ent, t));
+            }
+        }
+        if let Some((ent, _)) = hit_mob
+            && let Ok((_, mut mob)) = mobs_q.get_mut(ent)
+        {
+            match mob.0.kind {
+                voxel_core::entities::MobKind::Sheep
+                    if held == Some(ItemId::SHEARS) && !mob.0.sheared =>
+                {
+                    mob.0.sheared = true;
+                    mob.0.regrow_timer = 45.0;
+                    ctx.drop_writer.write(SpawnDropMessage {
+                        pos: [mob.0.pos[0], mob.0.pos[1] + 0.7, mob.0.pos[2]],
+                        vel: [0.0, 3.0, 0.0],
+                        stack: ItemStack::new(ItemId::WOOL_WHITE, 2),
+                    });
+                    if !creative {
+                        let slot = player.inventory.selected_hotbar;
+                        damage_stack(&mut player.inventory.slots[slot], 1, roll);
+                    }
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::MobAnimal, Vec3::from_array(mob.0.pos)));
+                    ctx.session.notify("Oveja esquilada (+2 Lana)");
+                    return;
+                }
+                voxel_core::entities::MobKind::Wolf if !mob.0.tamed && held == Some(ItemId::BONE) => {
+                    mob.0.tamed = true;
+                    if !creative {
+                        player.inventory.consume_selected(1);
+                    }
+                    ctx.particles.write(SpawnParticlesMessage {
+                        pos: Vec3::new(mob.0.pos[0], mob.0.pos[1] + 0.9, mob.0.pos[2]),
+                        color: Color::srgb(0.98, 0.35, 0.55),
+                        count: 10,
+                        spread: 0.5,
+                        speed: 2.2,
+                    });
+                    ctx.progress.unlock(AdvancementId::Tamer, &mut ctx.session);
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::MobAnimal, Vec3::from_array(mob.0.pos)));
+                    ctx.session.notify("¡Has domesticado un lobo!");
+                    return;
+                }
+                voxel_core::entities::MobKind::Wolf if mob.0.tamed => {
+                    mob.0.sitting = !mob.0.sitting;
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::MobAnimal, Vec3::from_array(mob.0.pos)));
+                    ctx.session.notify(if mob.0.sitting { "Lobo sentado" } else { "Lobo siguiéndote" });
+                    return;
+                }
+                voxel_core::entities::MobKind::Villager => {
+                    ctx.session.ui_mode = UiMode::Trading;
+                    ctx.session.cursor_locked = false;
+                    set_cursor_locked(&mut ctx.cursor_q, false);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // 3b. Interacción con bloques funcionales y redstone
         if let Some(h) = hit {
-            let targeted = world.data.get_block(h.block[0], h.block[1], h.block[2]);
+            let targeted = ctx.world.data.get_block(h.block[0], h.block[1], h.block[2]);
+            let bcenter = Vec3::new(h.block[0] as f32 + 0.5, h.block[1] as f32 + 0.5, h.block[2] as f32 + 0.5);
+
             if targeted == BlockId::CRAFTING_TABLE {
-                session.ui_mode = UiMode::CraftingTable;
-                session.cursor_locked = false;
+                ctx.session.ui_mode = UiMode::CraftingTable;
+                ctx.session.cursor_locked = false;
                 player.inventory.craft_size = 3;
-                set_cursor_locked(&mut cursor_q, false);
+                set_cursor_locked(&mut ctx.cursor_q, false);
                 return;
             }
             if targeted == BlockId::FURNACE || targeted == BlockId::FURNACE_LIT {
-                world
+                ctx.world
                     .furnaces
                     .entry(h.block)
                     .or_insert_with(FurnaceState::default);
-                session.ui_mode = UiMode::Furnace(h.block);
-                session.cursor_locked = false;
-                set_cursor_locked(&mut cursor_q, false);
+                ctx.session.ui_mode = UiMode::Furnace(h.block);
+                ctx.session.cursor_locked = false;
+                set_cursor_locked(&mut ctx.cursor_q, false);
+                return;
+            }
+            if targeted == BlockId::CHEST {
+                let seed = ctx.world.generator.seed;
+                let near_village = {
+                    let vc = voxel_core::worldgen::nearest_village_center(seed, h.block[0], h.block[2]);
+                    (vc[0] - h.block[0]).abs() <= 24 && (vc[2] - h.block[2]).abs() <= 24
+                };
+                let entry_idx = if let Some(i) = ctx.progress.chests.iter().position(|(p, _)| *p == h.block) {
+                    i
+                } else {
+                    ctx.progress.chests.push((h.block, voxel_core::containers::ChestState::empty()));
+                    ctx.progress.chests.len() - 1
+                };
+                let mut unlocked_dungeon = false;
+                {
+                    let chest = &mut ctx.progress.chests[entry_idx].1;
+                    if !chest.loot_seeded {
+                        if h.block[1] < 45 {
+                            voxel_core::containers::populate_dungeon_loot(chest, seed, h.block);
+                            unlocked_dungeon = true;
+                        } else if near_village {
+                            voxel_core::containers::populate_village_loot(chest, seed, h.block);
+                        } else {
+                            chest.loot_seeded = true;
+                        }
+                    }
+                }
+                if unlocked_dungeon {
+                    ctx.progress.unlock(AdvancementId::DungeonDelver, &mut ctx.session);
+                }
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::ChestOpen, bcenter));
+                ctx.session.ui_mode = UiMode::Chest(h.block);
+                ctx.session.cursor_locked = false;
+                set_cursor_locked(&mut ctx.cursor_q, false);
+                return;
+            }
+            if targeted == BlockId::BED {
+                ctx.progress.respawn_pos = Some([
+                    h.block[0] as f32 + 0.5,
+                    h.block[1] as f32 + 1.0,
+                    h.block[2] as f32 + 0.5,
+                ]);
+                let tod = ctx.clock.time_of_day();
+                if ctx.progress.dimension == DimensionId::Overworld && (12_500..=23_500).contains(&tod) {
+                    let advance = 24_000 - tod + 1000;
+                    ctx.clock.ticks += advance;
+                    ctx.session.notify("¡Has dormido! Punto de reaparición guardado.");
+                } else {
+                    ctx.session.notify("Punto de reaparición guardado en la cama.");
+                }
+                return;
+            }
+            if targeted == BlockId::OAK_DOOR_CLOSED || targeted == BlockId::OAK_DOOR_OPEN {
+                let next = if targeted == BlockId::OAK_DOOR_CLOSED {
+                    BlockId::OAK_DOOR_OPEN
+                } else {
+                    BlockId::OAK_DOOR_CLOSED
+                };
+                ctx.world.data.set_block(h.block[0], h.block[1], h.block[2], next);
+                update_light_at(&mut ctx.world.data, h.block[0], h.block[1], h.block[2], targeted, next);
+                ctx.world.pending_updates.push_with_neighbors(h.block);
+                broadcast_block_edit(&mut ctx, h.block, next);
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::DoorToggle, bcenter));
+                return;
+            }
+            if matches!(
+                targeted,
+                BlockId::LEVER_OFF
+                    | BlockId::LEVER_ON
+                    | BlockId::STONE_BUTTON
+                    | BlockId::STONE_BUTTON_ON
+            ) {
+                let next = match targeted {
+                    BlockId::LEVER_OFF => BlockId::LEVER_ON,
+                    BlockId::LEVER_ON => BlockId::LEVER_OFF,
+                    BlockId::STONE_BUTTON_ON => BlockId::STONE_BUTTON,
+                    _ => BlockId::STONE_BUTTON_ON,
+                };
+                ctx.world.data.set_block(h.block[0], h.block[1], h.block[2], next);
+                update_light_at(&mut ctx.world.data, h.block[0], h.block[1], h.block[2], targeted, next);
+                broadcast_block_edit(&mut ctx, h.block, next);
+                let res = voxel_core::redstone::update_redstone_network(&mut ctx.world.data, h.block, 16);
+                for ch in res.changed_positions {
+                    ctx.world.pending_updates.push_with_neighbors(ch);
+                }
+                if res.activated_mechanism {
+                    ctx.progress.unlock(AdvancementId::Engineer, &mut ctx.session);
+                }
+                for tnt in res.ignited_tnt {
+                    detonate_tnt_chain(&mut ctx, [tnt[0] as f32 + 0.5, tnt[1] as f32 + 0.5, tnt[2] as f32 + 0.5], 4.2);
+                }
+                ctx.sfx.write(PlaySfxMessage::at(SfxId::DoorToggle, bcenter));
+                return;
+            }
+            if targeted == BlockId::SIGN {
+                ctx.session.sign_input = ctx
+                    .progress
+                    .signs
+                    .iter()
+                    .find(|(p, _)| *p == h.block)
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_default();
+                ctx.session.ui_mode = UiMode::SignEdit(h.block);
+                ctx.session.cursor_locked = false;
+                set_cursor_locked(&mut ctx.cursor_q, false);
+                return;
+            }
+            if targeted == BlockId::ENCHANTING_TABLE {
+                ctx.session.ui_mode = UiMode::Enchanting(h.block);
+                ctx.session.cursor_locked = false;
+                set_cursor_locked(&mut ctx.cursor_q, false);
+                return;
+            }
+            if targeted == BlockId::ANVIL {
+                ctx.session.ui_mode = UiMode::Anvil;
+                ctx.session.cursor_locked = false;
+                set_cursor_locked(&mut ctx.cursor_q, false);
+                return;
+            }
+            if targeted == BlockId::TNT && held == Some(ItemId::FLINT_AND_STEEL) {
+                ctx.world.data.set_block(h.block[0], h.block[1], h.block[2], BlockId::AIR);
+                broadcast_block_edit(&mut ctx, h.block, BlockId::AIR);
+                detonate_tnt_chain(&mut ctx, bcenter.to_array(), 4.2);
                 return;
             }
             if targeted == BlockId::END_PORTAL_FRAME && held == Some(ItemId::VOID_EYE) {
-                world
+                ctx.world
                     .data
                     .set_block(h.block[0], h.block[1], h.block[2], BlockId::END_PORTAL_FRAME_LIT);
                 update_light_at(
-                    &mut world.data,
+                    &mut ctx.world.data,
                     h.block[0],
                     h.block[1],
                     h.block[2],
@@ -941,32 +1505,96 @@ fn player_raycast_and_actions(
                 if !creative {
                     player.inventory.consume_selected(1);
                 }
-                if try_activate_end_portal(&mut world.data, h.block).is_some() {
-                    session.notify("¡EL PORTAL DEL FIN SE HA ACTIVADO! Salta en él.");
+                if try_activate_end_portal(&mut ctx.world.data, h.block).is_some() {
+                    ctx.sfx.write(PlaySfxMessage::global(SfxId::Portal));
+                    ctx.session.notify("¡EL PORTAL DEL FIN SE HA ACTIVADO! Salta en él.");
                 } else {
-                    session.notify("Ojo del Vacío colocado en el marco");
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::BlockPlace, bcenter));
+                    ctx.session.notify("Ojo del Vacío colocado en el marco");
                 }
                 return;
             }
         }
 
         if let Some(held_id) = held {
+            // Azada: arar tierra/césped -> tierra de cultivo
+            if held_id.def().tool.is_some_and(|(k, _, _)| k == voxel_core::block::ToolKind::Hoe)
+                && let Some(h) = hit
+            {
+                let b = ctx.world.data.get_block(h.block[0], h.block[1], h.block[2]);
+                if b == BlockId::DIRT || b == BlockId::GRASS_BLOCK {
+                    ctx.world.data.set_block(h.block[0], h.block[1], h.block[2], BlockId::FARMLAND);
+                    update_light_at(&mut ctx.world.data, h.block[0], h.block[1], h.block[2], b, BlockId::FARMLAND);
+                    ctx.world.pending_updates.push_with_neighbors(h.block);
+                    broadcast_block_edit(&mut ctx, h.block, BlockId::FARMLAND);
+                    if !creative {
+                        let slot = player.inventory.selected_hotbar;
+                        damage_stack(&mut player.inventory.slots[slot], 1, roll);
+                    }
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::BlockBreak, Vec3::new(h.block[0] as f32 + 0.5, h.block[1] as f32 + 0.5, h.block[2] as f32 + 0.5)));
+                    return;
+                }
+            }
+
+            // Polvo de hueso
+            if held_id == ItemId::BONE_MEAL
+                && let Some(h) = hit
+            {
+                if voxel_core::simulation::apply_bone_meal(&mut ctx.world.data, h.block, roll as u64) {
+                    ctx.world.pending_updates.push_with_neighbors(h.block);
+                    if !creative {
+                        player.inventory.consume_selected(1);
+                    }
+                    ctx.particles.write(SpawnParticlesMessage {
+                        pos: Vec3::new(h.block[0] as f32 + 0.5, h.block[1] as f32 + 0.6, h.block[2] as f32 + 0.5),
+                        color: Color::srgb(0.45, 0.95, 0.35),
+                        count: 10,
+                        spread: 0.45,
+                        speed: 2.0,
+                    });
+                    ctx.sfx.write(PlaySfxMessage::at(SfxId::BlockPlace, Vec3::new(h.block[0] as f32 + 0.5, h.block[1] as f32 + 0.5, h.block[2] as f32 + 0.5)));
+                    return;
+                }
+            }
+
+            // Pociones
+            if let Some(pres) = potion_effect(held_id) {
+                match pres {
+                    PotionResult::InstantHeal(hp) => {
+                        player.health = (player.health + hp).min(20.0);
+                    }
+                    PotionResult::Effect(kind, secs, amp) => {
+                        add_effect(&mut ctx.session.active_effects, kind, secs, amp);
+                    }
+                }
+                if !creative {
+                    let slot = player.inventory.selected_hotbar;
+                    player.inventory.slots[slot] = Some(ItemStack::new(ItemId::GLASS_BOTTLE, 1));
+                }
+                ctx.progress.unlock(AdvancementId::Alchemist, &mut ctx.session);
+                ctx.sfx.write(PlaySfxMessage::global(SfxId::Drink));
+                ctx.session.notify(format!("Has bebido {}", held_id.def().name));
+                return;
+            }
+
             // Pedernal y acero: encender Portal del Inframundo o Fuego
             if held_id == ItemId::FLINT_AND_STEEL {
                 if let Some(h) = hit {
                     let target = h.place_pos();
-                    if try_ignite_nether_portal(&mut world.data, target).is_some() {
-                        session.notify("¡Portal del Inframundo encendido!");
-                    } else if world.data.get_block(target[0], target[1], target[2]).is_air() {
-                        world.data.set_block(target[0], target[1], target[2], BlockId::FIRE);
+                    if try_ignite_nether_portal(&mut ctx.world.data, target).is_some() {
+                        ctx.sfx.write(PlaySfxMessage::global(SfxId::Portal));
+                        ctx.session.notify("¡Portal del Inframundo encendido!");
+                    } else if ctx.world.data.get_block(target[0], target[1], target[2]).is_air() {
+                        ctx.world.data.set_block(target[0], target[1], target[2], BlockId::FIRE);
                         update_light_at(
-                            &mut world.data,
+                            &mut ctx.world.data,
                             target[0],
                             target[1],
                             target[2],
                             BlockId::AIR,
                             BlockId::FIRE,
                         );
+                        ctx.sfx.write(PlaySfxMessage::at(SfxId::DoorToggle, Vec3::new(target[0] as f32 + 0.5, target[1] as f32 + 0.5, target[2] as f32 + 0.5)));
                     }
                 }
                 return;
@@ -977,40 +1605,43 @@ fn player_raycast_and_actions(
                 if !creative {
                     player.inventory.consume_selected(1);
                 }
-                let sh = progress.stronghold_pos;
+                let sh = ctx.progress.stronghold_pos;
                 let dist = ((sh[0] as f32 - eye[0]).hypot(sh[2] as f32 - eye[2])).round() as i32;
-                proj_writer.write(SpawnProjectileMessage {
+                ctx.proj_writer.write(SpawnProjectileMessage {
                     kind: ProjectileKind::ThrownVoidEye,
                     pos: [eye[0] + dir[0] * 0.8, eye[1], eye[2] + dir[2] * 0.8],
                     vel: [dir[0] * 4.0, 2.5, dir[2] * 4.0],
                     max_age: 2.4,
                     target_pos: Some([sh[0] as f32 + 0.5, sh[1] as f32, sh[2] as f32 + 0.5]),
                 });
-                session.notify(format!("El Ojo señala al Santuario (~{dist} bloques)"));
+                ctx.sfx.write(PlaySfxMessage::global(SfxId::BowShoot));
+                ctx.session.notify(format!("El Ojo señala al Santuario (~{dist} bloques)"));
                 return;
             }
 
             // Arco
             if held_id == ItemId::BOW {
                 if creative || player.inventory.remove_item(ItemId::ARROW, 1) {
-                    proj_writer.write(SpawnProjectileMessage {
+                    ctx.proj_writer.write(SpawnProjectileMessage {
                         kind: ProjectileKind::Arrow,
                         pos: [eye[0] + dir[0] * 0.8, eye[1] - 0.1, eye[2] + dir[2] * 0.8],
                         vel: [dir[0] * 28.0, dir[1] * 28.0 + 1.5, dir[2] * 28.0],
                         max_age: 5.0,
                         target_pos: None,
                     });
+                    ctx.sfx.write(PlaySfxMessage::global(SfxId::BowShoot));
                 } else {
-                    session.notify("Necesitas flechas para disparar el arco");
+                    ctx.session.notify("Necesitas flechas para disparar el arco");
                 }
                 return;
             }
 
             // Cubo vacío
             if held_id == ItemId::BUCKET {
-                if let Some(fh) = raycast_voxel_ex(&world.data, eye, dir, REACH_DISTANCE, true) {
-                    let fb = world.data.get_block(fh.block[0], fh.block[1], fh.block[2]);
-                    let level = world
+                if let Some(fh) = raycast_voxel_ex(&ctx.world.data, eye, dir, REACH_DISTANCE, true) {
+                    let fb = ctx.world.data.get_block(fh.block[0], fh.block[1], fh.block[2]);
+                    let level = ctx
+                        .world
                         .data
                         .get_fluid_level(fh.block[0], fh.block[1], fh.block[2]);
                     if (fb == BlockId::WATER || fb == BlockId::LAVA) && level == 7 {
@@ -1019,21 +1650,23 @@ fn player_raycast_and_actions(
                         } else {
                             ItemId::LAVA_BUCKET
                         };
-                        world
+                        ctx.world
                             .data
                             .set_block(fh.block[0], fh.block[1], fh.block[2], BlockId::AIR);
                         update_light_at(
-                            &mut world.data,
+                            &mut ctx.world.data,
                             fh.block[0],
                             fh.block[1],
                             fh.block[2],
                             fb,
                             BlockId::AIR,
                         );
-                        world.pending_updates.push_with_neighbors(fh.block);
+                        ctx.world.pending_updates.push_with_neighbors(fh.block);
+                        broadcast_block_edit(&mut ctx, fh.block, BlockId::AIR);
                         player.inventory.consume_selected(1);
                         player.inventory.add_item(filled, 1);
-                        session.notify(format!("Recogido {}", filled.def().name));
+                        ctx.sfx.write(PlaySfxMessage::global(SfxId::Splash));
+                        ctx.session.notify(format!("Recogido {}", filled.def().name));
                     }
                 }
                 return;
@@ -1043,17 +1676,17 @@ fn player_raycast_and_actions(
             if held_id == ItemId::WATER_BUCKET || held_id == ItemId::LAVA_BUCKET {
                 if let Some(h) = hit {
                     let target = h.place_pos();
-                    let existing = world.data.get_block(target[0], target[1], target[2]);
+                    let existing = ctx.world.data.get_block(target[0], target[1], target[2]);
                     if existing.def().is_replaceable {
                         let fluid = if held_id == ItemId::WATER_BUCKET {
                             BlockId::WATER
                         } else {
                             BlockId::LAVA
                         };
-                        let old = world.data.set_block(target[0], target[1], target[2], fluid);
-                        world.data.set_fluid_level(target[0], target[1], target[2], 7);
+                        let old = ctx.world.data.set_block(target[0], target[1], target[2], fluid);
+                        ctx.world.data.set_fluid_level(target[0], target[1], target[2], 7);
                         update_light_at(
-                            &mut world.data,
+                            &mut ctx.world.data,
                             target[0],
                             target[1],
                             target[2],
@@ -1061,9 +1694,11 @@ fn player_raycast_and_actions(
                             fluid,
                         );
                         if fluid == BlockId::LAVA {
-                            world.pending_updates.push_lava(target);
+                            ctx.world.pending_updates.push_lava(target);
                         }
-                        world.pending_updates.push_with_neighbors(target);
+                        ctx.world.pending_updates.push_with_neighbors(target);
+                        broadcast_block_edit(&mut ctx, target, fluid);
+                        ctx.sfx.write(PlaySfxMessage::global(SfxId::Splash));
                         if !creative {
                             let slot = player.inventory.selected_hotbar;
                             player.inventory.slots[slot] = Some(ItemStack::new(ItemId::BUCKET, 1));
@@ -1081,7 +1716,8 @@ fn player_raycast_and_actions(
                 player.hunger = (player.hunger + food as f32).min(20.0);
                 player.saturation = (player.saturation + sat).min(player.hunger);
                 player.inventory.consume_selected(1);
-                session.notify(format!("Has comido {}", def.name));
+                ctx.sfx.write(PlaySfxMessage::global(SfxId::Eat));
+                ctx.session.notify(format!("Has comido {}", def.name));
                 return;
             }
 
@@ -1090,15 +1726,16 @@ fn player_raycast_and_actions(
                 && let Some(h) = hit
             {
                 let target = h.place_pos();
-                let existing = world.data.get_block(target[0], target[1], target[2]);
+                let existing = ctx.world.data.get_block(target[0], target[1], target[2]);
                 let intersects_player =
                     place_block.def().is_solid && aabb_intersects_block(player.body.pos, target);
                 if existing.def().is_replaceable && !intersects_player {
-                    let old = world
+                    let old = ctx
+                        .world
                         .data
                         .set_block(target[0], target[1], target[2], place_block);
                     update_light_at(
-                        &mut world.data,
+                        &mut ctx.world.data,
                         target[0],
                         target[1],
                         target[2],
@@ -1106,12 +1743,34 @@ fn player_raycast_and_actions(
                         place_block,
                     );
                     if place_block == BlockId::FURNACE {
-                        world
+                        ctx.world
                             .furnaces
                             .entry(target)
                             .or_insert_with(FurnaceState::default);
                     }
-                    world.pending_updates.push_with_neighbors(target);
+                    if place_block == BlockId::CHEST {
+                        ctx.progress
+                            .chests
+                            .push((target, voxel_core::containers::ChestState::empty()));
+                    }
+                    ctx.world.pending_updates.push_with_neighbors(target);
+                    broadcast_block_edit(&mut ctx, target, place_block);
+                    if voxel_core::block::is_redstone_component(place_block) {
+                        let res = voxel_core::redstone::update_redstone_network(&mut ctx.world.data, target, 16);
+                        for ch in res.changed_positions {
+                            ctx.world.pending_updates.push_with_neighbors(ch);
+                        }
+                        if res.activated_mechanism {
+                            ctx.progress.unlock(AdvancementId::Engineer, &mut ctx.session);
+                        }
+                        for tnt in res.ignited_tnt {
+                            detonate_tnt_chain(&mut ctx, [tnt[0] as f32 + 0.5, tnt[1] as f32 + 0.5, tnt[2] as f32 + 0.5], 4.2);
+                        }
+                    }
+                    ctx.sfx.write(PlaySfxMessage::at(
+                        SfxId::BlockPlace,
+                        Vec3::new(target[0] as f32 + 0.5, target[1] as f32 + 0.5, target[2] as f32 + 0.5),
+                    ));
                     if !creative {
                         player.inventory.consume_selected(1);
                     }
@@ -1121,17 +1780,34 @@ fn player_raycast_and_actions(
     }
 }
 
+fn armor_tint(item: ItemId) -> Color {
+    match item.0 {
+        175..=178 => Color::srgb(0.55, 0.34, 0.18), // Cuero
+        179..=182 => Color::srgb(0.76, 0.78, 0.82), // Hierro
+        _ => Color::srgb(0.28, 0.86, 0.84),         // Diamante
+    }
+}
+
 fn update_avatar_and_viewmodel(
     session: Res<GameSession>,
     voxel_mats: Res<VoxelMaterials>,
     held_assets: Res<HeldItemAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     player_q: Query<&Player>,
     mut avatar_q: Query<(&mut Transform, &mut Visibility), With<PlayerAvatar>>,
     mut limbs_q: Query<(&AvatarLimb, &mut Transform), Without<PlayerAvatar>>,
+    mut armor_q: Query<
+        (&AvatarArmorPart, &mut Visibility, &MeshMaterial3d<StandardMaterial>),
+        (Without<PlayerAvatar>, Without<AvatarLimb>),
+    >,
     mut arm_q: Query<
         (&mut Transform, &mut Visibility),
-        (With<ViewmodelArm>, Without<PlayerAvatar>, Without<AvatarLimb>),
+        (With<ViewmodelArm>, Without<PlayerAvatar>, Without<AvatarLimb>, Without<AvatarArmorPart>),
+    >,
+    mut shield_q: Query<
+        (&mut Transform, &mut Visibility),
+        (With<ViewmodelShield>, Without<PlayerAvatar>, Without<AvatarLimb>, Without<AvatarArmorPart>, Without<ViewmodelArm>),
     >,
     mut held_q: Query<
         (
@@ -1144,7 +1820,9 @@ fn update_avatar_and_viewmodel(
         (
             Without<PlayerAvatar>,
             Without<AvatarLimb>,
+            Without<AvatarArmorPart>,
             Without<ViewmodelArm>,
+            Without<ViewmodelShield>,
         ),
     >,
 ) {
@@ -1174,6 +1852,18 @@ fn update_avatar_and_viewmodel(
         tf.rotation = Quat::from_rotation_y(player.yaw);
     }
 
+    // Armadura visible en 3ª persona
+    for (part, mut vis, mat_h) in &mut armor_q {
+        if let Some(st) = player.inventory.armor[part.0 as usize] {
+            *vis = Visibility::Inherited;
+            if let Some(mut mat) = materials.get_mut(&mat_h.0) {
+                mat.base_color = armor_tint(st.item);
+            }
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+
     let walk_swing = if player.body.vel[0].hypot(player.body.vel[2]) > 0.3 {
         player.walk_anim.sin() * 0.65
     } else {
@@ -1193,6 +1883,23 @@ fn update_avatar_and_viewmodel(
         };
         tf.translation = Vec3::new(0.42 + bob_x, -0.34 - bob_y, -0.58 - swing * 0.14);
         tf.rotation = Quat::from_euler(EulerRot::XYZ, -0.38 - swing * 0.75, -0.35, 0.22);
+    }
+
+    // Escudo en mano secundaria (1ª persona)
+    if let Ok((mut tf, mut vis)) = shield_q.single_mut() {
+        let has_shield = player.inventory.offhand.is_some_and(|s| s.item == ItemId::SHIELD);
+        *vis = if show_fp && has_shield {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if session.shield_blocking {
+            tf.translation = Vec3::new(-0.24, -0.22, -0.44);
+            tf.rotation = Quat::from_euler(EulerRot::XYZ, -0.1, 0.45, 0.15);
+        } else {
+            tf.translation = Vec3::new(-0.46, -0.36, -0.56);
+            tf.rotation = Quat::from_euler(EulerRot::XYZ, -0.05, 0.25, 0.05);
+        }
     }
 
     if let Ok((mut state, mut mesh3d, mut mat3d, mut tf, mut vis)) = held_q.single_mut() {

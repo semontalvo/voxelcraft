@@ -540,7 +540,9 @@ fn procedural_atlas_and_external_pack_override() {
 
 #[test]
 fn item_atlas_and_mob_skins_have_valid_dimensions_and_pixels() {
-    use voxel_core::item_atlas::{ITEM_ATLAS_PX, build_item_ui_atlas, hud_icons, item_sprite_index};
+    use voxel_core::item_atlas::{
+        ITEM_ATLAS_COLS, ITEM_ATLAS_PX, build_item_ui_atlas, hud_icons, item_sprite_index,
+    };
     use voxel_core::mob_skins::{SKIN_PX, SkinKind, build_skin, build_skins_contact_sheet};
 
     let blocks = load_atlas_with_pack(None);
@@ -549,16 +551,21 @@ fn item_atlas_and_mob_skins_have_valid_dimensions_and_pixels() {
     assert_eq!(items.width, ITEM_ATLAS_PX);
     assert_eq!(items.rgba.len(), (ITEM_ATLAS_PX * ITEM_ATLAS_PX * 4) as usize);
 
-    // Verificar que el bloque isométrico de césped, espada de diamante y corazón tienen píxeles opacos.
+    // Verificar que bloques, herramientas, pociones, armaduras e íconos HUD tienen píxeles opacos.
     for cell in [
         item_sprite_index(ItemId::GRASS_BLOCK),
+        item_sprite_index(ItemId::CHEST),
         item_sprite_index(ItemId::DIAMOND_SWORD),
+        item_sprite_index(ItemId::DIAMOND_CHESTPLATE),
+        item_sprite_index(ItemId::POTION_HEALING),
         item_sprite_index(ItemId::VOID_EYE),
         hud_icons::HEART_FULL,
+        hud_icons::ARMOR_FULL,
         hud_icons::PLAYER_PORTRAIT,
+        hud_icons::XP_ORB,
     ] {
-        let ox = (cell as u32 % 16) * 32;
-        let oy = (cell as u32 / 16) * 32;
+        let ox = (cell as u32 % ITEM_ATLAS_COLS) * 32;
+        let oy = (cell as u32 / ITEM_ATLAS_COLS) * 32;
         let mut opaque = 0;
         for y in 0..32 {
             for x in 0..32 {
@@ -576,7 +583,7 @@ fn item_atlas_and_mob_skins_have_valid_dimensions_and_pixels() {
         assert_eq!(skin.len(), (SKIN_PX * SKIN_PX * 4) as usize);
     }
     let sheet = build_skins_contact_sheet();
-    assert_eq!(sheet.width, SKIN_PX * 3);
+    assert_eq!(sheet.width, SKIN_PX * 5);
 }
 
 #[test]
@@ -733,4 +740,309 @@ fn benchmark_generate_light_and_mesh_3x3() {
         "3x3 greedy benchmark: gen={gen_ms:.1}ms, light={light_ms:.1}ms, mesh={mesh_ms:.1}ms, quads={total_quads}"
     );
     assert!(total_quads > 500, "se esperaban cientos/miles de quads en 3x3 chunks");
+}
+
+#[test]
+fn v2_blocks_slab_step_up_and_ladder_climbing() {
+    let mut world = VoxelWorldData::new();
+    world.insert_chunk(ChunkColumn::new(0, 0));
+    for z in 0..16 {
+        for x in 0..16 {
+            world.set_block(x, 60, z, BlockId::STONE);
+        }
+    }
+    assert_eq!(voxel_core::block::BLOCK_COUNT, 94);
+    assert_eq!(voxel_core::block::BLOCK_DEFS.len(), 94);
+
+    // Losa de roble en (6, 61, 5): aterrizar sobre y = 61.5
+    world.set_block(6, 61, 5, BlockId::OAK_SLAB);
+    let mut body = PlayerBody {
+        pos: [6.5, 64.0, 5.5],
+        ..Default::default()
+    };
+    for _ in 0..90 {
+        step_player_physics(&mut body, MoveInput::default(), &world, 1.0 / 60.0);
+    }
+    assert!(body.on_ground && (body.pos[1] - 61.5).abs() < 0.02, "y={}", body.pos[1]);
+
+    // Auto step-up desde (5.5, 61.0, 5.5) hacia la losa en (6, 61, 5)
+    let mut walker = PlayerBody {
+        pos: [5.5, 61.0, 5.5],
+        on_ground: true,
+        ..Default::default()
+    };
+    let mut peak_y = walker.pos[1];
+    for _ in 0..45 {
+        step_player_physics(
+            &mut walker,
+            MoveInput { wish_x: 1.0, ..Default::default() },
+            &world,
+            1.0 / 60.0,
+        );
+        peak_y = peak_y.max(walker.pos[1]);
+    }
+    assert!(peak_y >= 61.48, "step-up falló: peak_y={peak_y}, end={:?}", walker.pos);
+
+    // Escalera de mano en (9, 61..64, 9)
+    for y in 61..=64 {
+        world.set_block(9, y, 9, BlockId::LADDER);
+    }
+    let mut climber = PlayerBody {
+        pos: [9.5, 61.0, 9.5],
+        ..Default::default()
+    };
+    for _ in 0..60 {
+        step_player_physics(
+            &mut climber,
+            MoveInput { jump: true, ..Default::default() },
+            &world,
+            1.0 / 60.0,
+        );
+    }
+    assert!(climber.pos[1] > 62.5, "subida por escalera falló: {}", climber.pos[1]);
+}
+
+#[test]
+fn v2_rpg_armor_enchants_anvil_potions_xp_and_advancements() {
+    use voxel_core::rpg::{
+        AdvancementId, EffectKind, EnchantKind, add_effect, add_xp, apply_anvil_action,
+        apply_enchant, damage_stack, generate_enchant_offers, potion_effect, tick_effects,
+        unlock_advancement,
+    };
+
+    // Armadura + reducción de daño
+    let mut inv = Inventory::empty();
+    inv.armor[0] = Some(ItemStack::new(ItemId::DIAMOND_HELMET, 1));
+    inv.armor[1] = Some(ItemStack::new(ItemId::DIAMOND_CHESTPLATE, 1));
+    assert_eq!(inv.total_armor_points(), 11);
+    let reduced = inv.absorb_damage(10.0, 3);
+    assert!(reduced < 6.0 && reduced > 4.0, "daño reducido inesperado: {reduced}");
+
+    // Irrompibilidad
+    let mut tool = Some(ItemStack::new(ItemId::IRON_PICKAXE, 1));
+    let start_dur = tool.unwrap().durability.unwrap();
+    let mut enchanted = tool.unwrap();
+    enchanted.enchants.set(EnchantKind::Unbreaking, 2);
+    tool = Some(enchanted);
+    damage_stack(&mut tool, 1, 1); // 1 % 3 != 0 => no gasta durabilidad
+    assert_eq!(tool.unwrap().durability.unwrap(), start_dur);
+
+    // Encantamientos con estanterías
+    let offers_0 = generate_enchant_offers(42, ItemId::IRON_PICKAXE, 0);
+    assert!(offers_0[0].is_some() && offers_0[2].is_none());
+    let offers_15 = generate_enchant_offers(42, ItemId::IRON_PICKAXE, 15);
+    assert!(offers_15[2].is_some());
+    let mut pick = ItemStack::new(ItemId::IRON_PICKAXE, 1);
+    apply_enchant(&mut pick, offers_15[0].unwrap());
+    assert!(!pick.enchants.is_empty());
+
+    // Yunque: reparar con lingotes y fusionar dos picos
+    let mut damaged = ItemStack::new(ItemId::IRON_PICKAXE, 1);
+    damaged.durability = Some(100);
+    let mat = ItemStack::new(ItemId::IRON_INGOT, 2);
+    let (repaired, cost) = apply_anvil_action(&damaged, &mat).expect("reparación yunque");
+    assert!(repaired.durability.unwrap() > 150 && cost >= 1);
+    let (merged, _) = apply_anvil_action(&pick, &pick).expect("fusión yunque");
+    assert!(merged.enchants.total_levels() >= pick.enchants.total_levels());
+
+    // Pociones y efectos
+    assert!(potion_effect(ItemId::POTION_HEALING).is_some());
+    let mut effects = Vec::new();
+    add_effect(&mut effects, EffectKind::Regeneration, 10.0, 0);
+    let healed = tick_effects(&mut effects, 1.0);
+    assert!(healed > 0.2 && effects.len() == 1);
+
+    // XP y logros
+    let (lvl, pts) = add_xp(0, 0, 20);
+    assert!(lvl >= 2 || pts > 0);
+    let mut advs = Vec::new();
+    assert!(unlock_advancement(&mut advs, AdvancementId::Enchanter));
+    assert!(!unlock_advancement(&mut advs, AdvancementId::Enchanter));
+}
+
+#[test]
+fn v2_redstone_network_tnt_explosion_and_farming() {
+    use voxel_core::containers::detonate_explosion;
+    use voxel_core::redstone::update_redstone_network;
+    use voxel_core::simulation::{apply_bone_meal, random_tick_chunk_blocks};
+
+    let mut world = VoxelWorldData::new();
+    world.insert_chunk(ChunkColumn::new(0, 0));
+    for z in 0..16 {
+        for x in 0..16 {
+            world.set_block(x, 60, z, BlockId::DIRT);
+        }
+    }
+    world.set_block(2, 60, 2, BlockId::BEDROCK);
+    world.set_block(3, 60, 2, BlockId::OBSIDIAN);
+
+    // Circuito: palanca encendida -> cables -> lámpara + puerta + TNT
+    world.set_block(5, 61, 5, BlockId::LEVER_ON);
+    world.set_block(6, 61, 5, BlockId::REDSTONE_WIRE_OFF);
+    world.set_block(7, 61, 5, BlockId::REDSTONE_WIRE_OFF);
+    world.set_block(8, 61, 5, BlockId::REDSTONE_LAMP_OFF);
+    world.set_block(7, 61, 6, BlockId::OAK_DOOR_CLOSED);
+    world.set_block(7, 61, 4, BlockId::TNT);
+
+    let rs = update_redstone_network(&mut world, [6, 61, 5], 8);
+    assert_eq!(world.get_block(6, 61, 5), BlockId::REDSTONE_WIRE_ON);
+    assert_eq!(world.get_block(8, 61, 5), BlockId::REDSTONE_LAMP_ON);
+    assert_eq!(world.get_block(7, 61, 6), BlockId::OAK_DOOR_OPEN);
+    assert!(rs.ignited_tnt.contains(&[7, 61, 4]));
+    assert!(rs.activated_mechanism);
+
+    // Explosión destruye tierra pero respeta bedrock y obsidiana
+    let exp = detonate_explosion(&mut world, [2.5, 60.5, 2.5], 2.2);
+    assert!(!exp.broken_blocks.is_empty());
+    assert_eq!(world.get_block(2, 60, 2), BlockId::BEDROCK);
+    assert_eq!(world.get_block(3, 60, 2), BlockId::OBSIDIAN);
+
+    // Cultivo + polvo de hueso + ticks aleatorios
+    world.set_block(10, 60, 10, BlockId::WATER);
+    world.set_block(11, 60, 10, BlockId::FARMLAND);
+    world.set_block(11, 61, 10, BlockId::WHEAT_0);
+    assert!(apply_bone_meal(&mut world, [11, 61, 10], 7));
+    assert_eq!(world.get_block(11, 61, 10), BlockId::WHEAT_1);
+    assert!(apply_bone_meal(&mut world, [11, 61, 10], 8));
+    assert_eq!(world.get_block(11, 61, 10), BlockId::WHEAT_2);
+    let _ = random_tick_chunk_blocks(&mut world, 0, 0, 999);
+}
+
+#[test]
+fn v2_mobs_trades_loot_and_xp_orbs() {
+    use voxel_core::containers::{
+        ChestState, execute_trade, populate_dungeon_loot,
+    };
+    use voxel_core::entities::{MobAction, MobKind, MobSim, XpOrbSim, step_mob_ex, step_xp_orb};
+
+    let mut world = VoxelWorldData::new();
+    world.insert_chunk(ChunkColumn::new(0, 0));
+    for z in 0..16 {
+        for x in 0..16 {
+            world.set_block(x, 60, z, BlockId::GRASS_BLOCK);
+        }
+    }
+
+    // Creeper explota tras agotar mecha cerca del jugador
+    let mut creeper = MobSim::new(MobKind::Creeper, [5.5, 61.0, 5.5]);
+    let mut exploded = false;
+    for i in 0..50 {
+        let out = step_mob_ex(&mut creeper, [6.5, 61.0, 5.5], false, &world, 0.04, i);
+        if matches!(out.action, MobAction::Explode { .. }) {
+            exploded = true;
+            break;
+        }
+    }
+    assert!(exploded && creeper.dead);
+
+    // Esqueleto dispara flecha enemiga
+    let mut skel = MobSim::new(MobKind::Skeleton, [2.5, 61.0, 5.5]);
+    let out = step_mob_ex(&mut skel, [10.5, 61.0, 5.5], false, &world, 0.04, 1);
+    assert!(matches!(out.action, MobAction::ShootArrow { .. }));
+
+    // Oveja esquilada regenera lana sobre césped
+    let mut sheep = MobSim::new(MobKind::Sheep, [5.5, 61.0, 5.5]);
+    sheep.sheared = true;
+    sheep.regrow_timer = 0.01;
+    let _ = step_mob_ex(&mut sheep, [20.0, 61.0, 20.0], true, &world, 0.04, 2);
+    assert!(!sheep.sheared);
+
+    // Comercio con aldeano y botín de mazmorra
+    let mut inv = Inventory::empty();
+    inv.add_item(ItemId::WHEAT, 8);
+    assert!(execute_trade(&mut inv, 0));
+    assert_eq!(inv.count_item(ItemId::EMERALD), 1);
+
+    let mut chest = ChestState::empty();
+    populate_dungeon_loot(&mut chest, 1234, [10, 28, 12]);
+    let filled = chest.slots.iter().filter(|s| s.is_some()).count();
+    assert!(filled >= 5, "cofre de mazmorra demasiado vacío: {filled}");
+
+    // Orbe XP atraído y recogido
+    let mut orb = XpOrbSim::new([6.0, 61.2, 5.5], 5);
+    let mut picked = false;
+    for _ in 0..40 {
+        if step_xp_orb(&mut orb, [5.5, 61.0, 5.5], &world, 0.04) {
+            picked = true;
+            break;
+        }
+    }
+    assert!(picked);
+}
+
+#[test]
+fn v2_commands_addons_wav_audio_and_lan_udp_loopback() {
+    use voxel_core::addons::{load_addons_from_dir, write_example_addon};
+    use voxel_core::audio_synth::{MusicTrackId, SfxId, synthesize_music_wav, synthesize_sfx_wav};
+    use voxel_core::commands::{ParsedCommand, WeatherKind, parse_command};
+    use voxel_core::net_lan::{LanEndpoint, LanPacket, decode_lan_packet, encode_lan_packet};
+    use voxel_core::DimensionId;
+
+    // Comandos
+    assert!(matches!(parse_command("/help"), Ok(ParsedCommand::Help)));
+    assert!(matches!(
+        parse_command("/weather lluvia"),
+        Ok(ParsedCommand::Weather(WeatherKind::Rain))
+    ));
+    assert!(matches!(
+        parse_command("/give diamond_sword 1"),
+        Ok(ParsedCommand::Give { item: ItemId::DIAMOND_SWORD, count: 1 })
+    ));
+    assert!(matches!(
+        parse_command("/tp 10 80 -5"),
+        Ok(ParsedCommand::Teleport { x: 10.0, y: 80.0, z: -5.0 })
+    ));
+
+    // Add-On JSON de ejemplo
+    let dir = std::env::temp_dir().join("voxelcraft_test_addons_v2");
+    let _ = std::fs::remove_dir_all(&dir);
+    write_example_addon(&dir).unwrap();
+    let reg = load_addons_from_dir(&dir, false);
+    assert_eq!(reg.packs_loaded, 1);
+    assert_eq!(reg.recipes_added, 3);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // WAV SFX y música
+    for sfx in [SfxId::BlockBreak, SfxId::Explosion, SfxId::Enchant, SfxId::Thunder] {
+        let wav = synthesize_sfx_wav(sfx);
+        assert!(wav.len() > 200 && &wav[0..4] == b"RIFF" && &wav[8..12] == b"WAVE");
+    }
+    let music = synthesize_music_wav(MusicTrackId::Overworld);
+    assert!(music.len() > 100_000 && &music[0..4] == b"RIFF");
+
+    // Paquetes LAN + loopback UDP real
+    let pkt = LanPacket::BlockEdit {
+        pos: [1, 64, 2],
+        block_id: BlockId::CHEST.0,
+        dimension: DimensionId::Overworld,
+    };
+    let raw = encode_lan_packet(&pkt);
+    assert!(matches!(decode_lan_packet(&raw), Some(LanPacket::BlockEdit { .. })));
+
+    let mut host = LanEndpoint::host(0, "Mundo Test".into(), "Host".into()).unwrap();
+    let port = host.local_port;
+    let host_addr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut client = LanEndpoint::join(host_addr, "Invitado".into()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let (h_rx, _) = host.poll();
+    assert!(h_rx.iter().any(|(_, p)| matches!(p, LanPacket::Hello { .. })));
+    let client_addr = h_rx.iter().find_map(|(a, p)| matches!(p, LanPacket::Hello { .. }).then_some(*a)).unwrap();
+    let cid = host.register_client(client_addr, "Invitado".into());
+    host.send_to(
+        client_addr,
+        &LanPacket::Welcome {
+            player_id: cid,
+            seed: 99,
+            ticks: 1000,
+            dimension: DimensionId::Overworld,
+            weather: WeatherKind::Clear,
+            edits: Vec::new(),
+        },
+    );
+    client.broadcast(&pkt);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let (c_rx, _) = client.poll();
+    assert!(c_rx.iter().any(|(_, p)| matches!(p, LanPacket::Welcome { .. })));
+    let (h_rx2, _) = host.poll();
+    assert!(h_rx2.iter().any(|(_, p)| matches!(p, LanPacket::BlockEdit { .. })));
 }

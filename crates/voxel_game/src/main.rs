@@ -5,11 +5,14 @@
 
 mod atlas_plugin;
 mod atmosphere_plugin;
+mod audio_plugin;
 mod entities_plugin;
 mod hud_plugin;
 mod inventory_ui;
+mod lan_plugin;
 mod menu_ui;
 mod mesh_helpers;
+mod particles_plugin;
 mod player_plugin;
 mod simulation_plugin;
 mod state;
@@ -26,15 +29,19 @@ use voxel_core::persistence::load_user_settings;
 
 use crate::atlas_plugin::AtlasPlugin;
 use crate::atmosphere_plugin::AtmospherePlugin;
+use crate::audio_plugin::AudioGamePlugin;
 use crate::entities_plugin::EntitiesPlugin;
 use crate::hud_plugin::HudPlugin;
 use crate::inventory_ui::InventoryUiPlugin;
+use crate::lan_plugin::LanPlugin;
 use crate::menu_ui::MenuUiPlugin;
+use crate::particles_plugin::ParticlesPlugin;
 use crate::player_plugin::PlayerPlugin;
 use crate::simulation_plugin::SimulationPlugin;
 use crate::state::{
-    CameraPerspective, GameConfig, GameSession, InventoryUiState, ReturnToMenuMessage,
-    StartWorldMessage, SwitchDimensionMessage, WorldProgress,
+    CameraPerspective, GameConfig, GameSession, InventoryUiState, LanBroadcastMessage,
+    PlaySfxMessage, ReturnToMenuMessage, SpawnParticlesMessage, StartWorldMessage,
+    SwitchDimensionMessage, WorldProgress,
 };
 use crate::window_plugin::{AppSettings, WindowSetupPlugin};
 use crate::world_plugin::WorldPlugin;
@@ -161,6 +168,13 @@ fn main() {
         return;
     }
 
+    // Cargar Add-Ons JSON (crea el ejemplo en español si la carpeta aún está vacía).
+    let addons_dir = config.data_root.join("addons");
+    if !addons_dir.exists() {
+        let _ = voxel_core::addons::write_example_addon(&addons_dir);
+    }
+    let addon_reg = voxel_core::addons::load_addons_from_dir(&addons_dir, true);
+
     let window_mode = if settings.0.fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
     } else {
@@ -168,6 +182,10 @@ fn main() {
     };
     let mut session = GameSession::default();
     session.perspective = CameraPerspective::from_u8(settings.0.camera_mode);
+    session.addons_loaded = addon_reg.packs_loaded;
+    for msg in addon_reg.welcome_messages {
+        session.push_chat(format!("[Add-On] {msg}"));
+    }
 
     App::new()
         .insert_resource(config)
@@ -178,11 +196,14 @@ fn main() {
         .add_message::<StartWorldMessage>()
         .add_message::<SwitchDimensionMessage>()
         .add_message::<ReturnToMenuMessage>()
+        .add_message::<PlaySfxMessage>()
+        .add_message::<SpawnParticlesMessage>()
+        .add_message::<LanBroadcastMessage>()
         .insert_resource(Time::<Fixed>::from_hz(20.0))
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "VoxelCraft v1.0.0 — Rust + Bevy".into(),
+                    title: "VoxelCraft v2.0.0 — Rust + Bevy".into(),
                     resolution: (1280, 720).into(),
                     mode: window_mode,
                     present_mode: PresentMode::AutoVsync,
@@ -197,6 +218,9 @@ fn main() {
             AtlasPlugin,
             WorldPlugin,
             AtmospherePlugin,
+            AudioGamePlugin,
+            ParticlesPlugin,
+            LanPlugin,
             EntitiesPlugin,
             PlayerPlugin,
             SimulationPlugin,

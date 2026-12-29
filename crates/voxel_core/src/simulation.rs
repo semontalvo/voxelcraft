@@ -79,7 +79,7 @@ impl PendingUpdates {
     }
 }
 
-fn replace_block_and_light(
+pub fn replace_block_and_light(
     world: &mut VoxelWorldData,
     pos: [i32; 3],
     new_block: BlockId,
@@ -289,4 +289,177 @@ pub fn tick_world_simulation(
     }
 
     processed
+}
+
+#[inline]
+fn rhash(mut x: u64) -> u64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    x ^ (x >> 33)
+}
+
+fn has_nearby_water(world: &VoxelWorldData, x: i32, y: i32, z: i32) -> bool {
+    for dz in -4..=4 {
+        for dx in -4..=4 {
+            for dy in 0..=1 {
+                if world.get_block(x + dx, y + dy, z + dz) == BlockId::WATER {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn grow_small_oak(world: &mut VoxelWorldData, x: i32, y: i32, z: i32, seed: u64) -> bool {
+    let h = 4 + (rhash(seed) % 2) as i32;
+    for dy in 1..=h {
+        let b = world.get_block(x, y + dy, z);
+        if !b.is_air() && !b.def().is_replaceable {
+            return false;
+        }
+    }
+    for dy in 0..h {
+        replace_block_and_light(world, [x, y + dy, z], BlockId::OAK_LOG);
+    }
+    for dy in -1i32..=2 {
+        let r: i32 = if dy >= 1 { 1 } else { 2 };
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if dx.abs() == r && dz.abs() == r && dy >= 1 {
+                    continue;
+                }
+                let p = [x + dx, y + h - 1 + dy, z + dz];
+                if world.get_block(p[0], p[1], p[2]).is_air() {
+                    replace_block_and_light(world, p, BlockId::OAK_LEAVES);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Aplica polvo de hueso sobre un bloque (cultivos, brote de roble o césped).
+pub fn apply_bone_meal(world: &mut VoxelWorldData, pos: [i32; 3], seed: u64) -> bool {
+    let [x, y, z] = pos;
+    match world.get_block(x, y, z) {
+        BlockId::WHEAT_0 => {
+            replace_block_and_light(world, pos, BlockId::WHEAT_1);
+            true
+        }
+        BlockId::WHEAT_1 => {
+            replace_block_and_light(world, pos, BlockId::WHEAT_2);
+            true
+        }
+        BlockId::CARROT_0 => {
+            replace_block_and_light(world, pos, BlockId::CARROT_1);
+            true
+        }
+        BlockId::OAK_SAPLING => grow_small_oak(world, x, y, z, seed),
+        BlockId::GRASS_BLOCK if world.get_block(x, y + 1, z).is_air() => {
+            let plant = match rhash(seed) % 5 {
+                0 => BlockId::POPPY,
+                1 => BlockId::DANDELION,
+                _ => BlockId::TALL_GRASS,
+            };
+            replace_block_and_light(world, [x, y + 1, z], plant);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Ejecuta ~24 ticks aleatorios en un chunk (hidratación de cultivo, crecimiento,
+/// propagación de césped y brotes de roble). Devuelve las posiciones modificadas.
+pub fn random_tick_chunk_blocks(
+    world: &mut VoxelWorldData,
+    cx: i32,
+    cz: i32,
+    rng_seed: u64,
+) -> Vec<[i32; 3]> {
+    let mut changed = Vec::new();
+    let Some(chunk) = world.get_chunk(cx, cz) else {
+        return changed;
+    };
+    let active_sections: Vec<usize> = chunk
+        .sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    if active_sections.is_empty() {
+        return changed;
+    }
+    let base_wx = cx * crate::CHUNK_SIZE as i32;
+    let base_wz = cz * crate::CHUNK_SIZE as i32;
+
+    for i in 0..24u64 {
+        let h = rhash(rng_seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)));
+        let sy = active_sections[(h as usize) % active_sections.len()];
+        let lx = ((h >> 8) & 15) as i32;
+        let ly = ((h >> 12) & 15) as i32;
+        let lz = ((h >> 16) & 15) as i32;
+        let wx = base_wx + lx;
+        let wy = crate::section_to_world_y(sy, ly as usize);
+        let wz = base_wz + lz;
+        let b = world.get_block(wx, wy, wz);
+        match b {
+            BlockId::FARMLAND | BlockId::FARMLAND_WET => {
+                let wet = has_nearby_water(world, wx, wy, wz);
+                let above = world.get_block(wx, wy + 1, wz);
+                let has_crop = matches!(
+                    above,
+                    BlockId::WHEAT_0
+                        | BlockId::WHEAT_1
+                        | BlockId::WHEAT_2
+                        | BlockId::CARROT_0
+                        | BlockId::CARROT_1
+                );
+                if wet && b == BlockId::FARMLAND {
+                    replace_block_and_light(world, [wx, wy, wz], BlockId::FARMLAND_WET);
+                    changed.push([wx, wy, wz]);
+                } else if !wet && b == BlockId::FARMLAND_WET {
+                    replace_block_and_light(world, [wx, wy, wz], BlockId::FARMLAND);
+                    changed.push([wx, wy, wz]);
+                } else if !wet && !has_crop && (h >> 24) % 4 == 0 {
+                    replace_block_and_light(world, [wx, wy, wz], BlockId::DIRT);
+                    changed.push([wx, wy, wz]);
+                }
+            }
+            BlockId::WHEAT_0 | BlockId::WHEAT_1 | BlockId::CARROT_0 => {
+                let below = world.get_block(wx, wy - 1, wz);
+                let (sky, blk) = world.get_light(wx, wy, wz);
+                let chance_ok = below == BlockId::FARMLAND_WET || (h >> 28) % 3 == 0;
+                if chance_ok && sky.max(blk) >= 9 {
+                    let next = match b {
+                        BlockId::WHEAT_0 => BlockId::WHEAT_1,
+                        BlockId::WHEAT_1 => BlockId::WHEAT_2,
+                        _ => BlockId::CARROT_1,
+                    };
+                    replace_block_and_light(world, [wx, wy, wz], next);
+                    changed.push([wx, wy, wz]);
+                }
+            }
+            BlockId::DIRT if world.get_block(wx, wy + 1, wz).is_air() => {
+                let adj_grass = HORIZ.iter().any(|(dx, dz)| {
+                    (-1..=1).any(|dy| world.get_block(wx + dx, wy + dy, wz + dz) == BlockId::GRASS_BLOCK)
+                });
+                if adj_grass && (h >> 28) % 2 == 0 {
+                    replace_block_and_light(world, [wx, wy, wz], BlockId::GRASS_BLOCK);
+                    changed.push([wx, wy, wz]);
+                }
+            }
+            BlockId::OAK_SAPLING => {
+                let (sky, blk) = world.get_light(wx, wy, wz);
+                if sky.max(blk) >= 9 && (h >> 24) % 4 == 0 && grow_small_oak(world, wx, wy, wz, h) {
+                    changed.push([wx, wy, wz]);
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
 }

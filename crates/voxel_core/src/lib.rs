@@ -6,21 +6,32 @@
 //! 0–15, mallado con ambient occlusion suave, física AABB, raycasting DDA,
 //! inventario/crafteo, simulación de fluidos/gravedad, persistencia LZ4 y atlas 16×16.
 
+pub mod addons;
 pub mod atlas;
+mod atlas_v2;
+pub mod audio_synth;
 pub mod block;
 pub mod chunk;
+pub mod commands;
+pub mod containers;
 pub mod entities;
 pub mod furnace;
 pub mod inventory;
+mod items_v2;
+pub mod rpg;
 pub mod item_atlas;
+mod item_atlas_v2;
 pub mod lighting;
 pub mod meshing;
 pub mod mob_skins;
+pub mod net_lan;
 pub mod persistence;
 pub mod physics;
 pub mod portal;
+pub mod redstone;
 pub mod simulation;
 pub mod worldgen;
+mod worldgen_v2;
 
 use serde::{Deserialize, Serialize};
 

@@ -61,6 +61,46 @@ impl BlockId {
     pub const DRAGON_EGG: Self = Self(51);
     pub const MOSSY_STONE_BRICKS: Self = Self(52);
     pub const MAGMA_BLOCK: Self = Self(53);
+    pub const CHEST: Self = Self(54);
+    pub const BED: Self = Self(55);
+    pub const OAK_DOOR_CLOSED: Self = Self(56);
+    pub const OAK_DOOR_OPEN: Self = Self(57);
+    pub const LADDER: Self = Self(58);
+    pub const OAK_SLAB: Self = Self(59);
+    pub const STONE_BRICK_SLAB: Self = Self(60);
+    pub const OAK_STAIRS: Self = Self(61);
+    pub const STONE_BRICK_STAIRS: Self = Self(62);
+    pub const SIGN: Self = Self(63);
+    pub const TNT: Self = Self(64);
+    pub const BOOKSHELF: Self = Self(65);
+    pub const WOOL_WHITE: Self = Self(66);
+    pub const ENCHANTING_TABLE: Self = Self(67);
+    pub const ANVIL: Self = Self(68);
+    pub const BREWING_STAND: Self = Self(69);
+    pub const FARMLAND: Self = Self(70);
+    pub const FARMLAND_WET: Self = Self(71);
+    pub const WHEAT_0: Self = Self(72);
+    pub const WHEAT_1: Self = Self(73);
+    pub const WHEAT_2: Self = Self(74);
+    pub const CARROT_0: Self = Self(75);
+    pub const CARROT_1: Self = Self(76);
+    pub const EMERALD_ORE: Self = Self(77);
+    pub const MOB_SPAWNER: Self = Self(78);
+    pub const REDSTONE_WIRE_OFF: Self = Self(79);
+    pub const REDSTONE_WIRE_ON: Self = Self(80);
+    pub const REDSTONE_TORCH: Self = Self(81);
+    pub const LEVER_OFF: Self = Self(82);
+    pub const LEVER_ON: Self = Self(83);
+    pub const STONE_BUTTON: Self = Self(84);
+    pub const STONE_BUTTON_ON: Self = Self(85);
+    pub const PRESSURE_PLATE: Self = Self(86);
+    pub const PRESSURE_PLATE_ON: Self = Self(87);
+    pub const REDSTONE_LAMP_OFF: Self = Self(88);
+    pub const REDSTONE_LAMP_ON: Self = Self(89);
+    pub const PISTON: Self = Self(90);
+    pub const PISTON_EXTENDED: Self = Self(91);
+    pub const HOPPER: Self = Self(92);
+    pub const PISTON_HEAD: Self = Self(93);
 
     #[inline]
     pub const fn is_air(self) -> bool {
@@ -96,6 +136,8 @@ pub enum BlockShape {
     Cross,
     Torch,
     Liquid,
+    /// Conjunto de cajas parciales (`shape_boxes`), no fusionable.
+    Boxes,
 }
 
 /// Tipo de herramienta preferida para minar un bloque.
@@ -106,6 +148,10 @@ pub enum ToolKind {
     Axe,
     Shovel,
     Sword,
+    Hoe,
+    Shears,
+    Armor,
+    Shield,
 }
 
 /// Nivel de material de herramienta.
@@ -249,6 +295,82 @@ pub mod tiles {
     pub const DRAGON_EGG: u16 = 59;
     pub const MOSSY_STONE_BRICKS: u16 = 60;
     pub const MAGMA_BLOCK: u16 = 61;
+    pub const CHEST_TOP: u16 = 62;
+    pub const CHEST_SIDE: u16 = 63;
+    pub const BED_TOP: u16 = 64;
+    pub const BED_SIDE: u16 = 65;
+    pub const DOOR: u16 = 66;
+    pub const LADDER: u16 = 67;
+    pub const SIGN: u16 = 68;
+    pub const TNT_TOP: u16 = 69;
+    pub const TNT_SIDE: u16 = 70;
+    pub const BOOKSHELF: u16 = 71;
+    pub const WOOL: u16 = 72;
+    pub const ENCH_TOP: u16 = 73;
+    pub const ENCH_SIDE: u16 = 74;
+    pub const ANVIL: u16 = 75;
+    pub const BREWING: u16 = 76;
+    pub const FARMLAND: u16 = 77;
+    pub const FARMLAND_WET: u16 = 78;
+    pub const WHEAT_0: u16 = 79;
+    pub const WHEAT_1: u16 = 80;
+    pub const WHEAT_2: u16 = 81;
+    pub const CARROT_0: u16 = 82;
+    pub const CARROT_1: u16 = 83;
+    pub const EMERALD_ORE: u16 = 84;
+    pub const SPAWNER: u16 = 85;
+    pub const WIRE_OFF: u16 = 86;
+    pub const WIRE_ON: u16 = 87;
+    pub const RS_TORCH: u16 = 88;
+    pub const LEVER_OFF: u16 = 89;
+    pub const LEVER_ON: u16 = 90;
+    pub const BUTTON: u16 = 91;
+    pub const PLATE: u16 = 92;
+    pub const LAMP_OFF: u16 = 93;
+    pub const LAMP_ON: u16 = 94;
+    pub const PISTON_SIDE: u16 = 95;
+    pub const PISTON_TOP: u16 = 96;
+    pub const HOPPER: u16 = 97;
+}
+
+
+/// Constructor compacto para los bloques añadidos en v2.0.0.
+#[allow(clippy::too_many_arguments)]
+const fn mk(
+    id: BlockId,
+    key: &'static str,
+    display_name: &'static str,
+    shape: BlockShape,
+    render_pass: RenderPass,
+    is_solid: bool,
+    is_opaque: bool,
+    is_replaceable: bool,
+    light_emission: u8,
+    hardness: f32,
+    preferred_tool: ToolKind,
+    min_harvest_tier: ToolTier,
+    tiles: FaceTiles,
+) -> BlockDef {
+    BlockDef {
+        id,
+        key,
+        display_name,
+        shape,
+        render_pass,
+        is_solid,
+        is_opaque,
+        is_replaceable,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission,
+        light_opacity: if is_opaque { 15 } else { 0 },
+        hardness,
+        preferred_tool,
+        min_harvest_tier,
+        tiles,
+        tint_top: false,
+        tint_all: false,
+    }
 }
 
 /// Tabla estática indexada directamente por `BlockId.0`.
@@ -1403,7 +1525,92 @@ pub static BLOCK_DEFS: &[BlockDef] = &[
         tint_top: false,
         tint_all: false,
     },
+    mk(BlockId::CHEST, "chest", "Cofre", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 2.5, ToolKind::Axe, ToolTier::Hand, FaceTiles::distinct(tiles::CHEST_TOP,tiles::CHEST_TOP,tiles::CHEST_SIDE)),
+    mk(BlockId::BED, "bed", "Cama", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 0.2, ToolKind::None, ToolTier::Hand, FaceTiles::distinct(tiles::BED_TOP,tiles::OAK_PLANKS,tiles::BED_SIDE)),
+    mk(BlockId::OAK_DOOR_CLOSED, "oak_door", "Puerta de roble", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 3.0, ToolKind::Axe, ToolTier::Hand, FaceTiles::uniform(tiles::DOOR)),
+    mk(BlockId::OAK_DOOR_OPEN, "oak_door_open", "Puerta de roble (abierta)", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 3.0, ToolKind::Axe, ToolTier::Hand, FaceTiles::uniform(tiles::DOOR)),
+    mk(BlockId::LADDER, "ladder", "Escalera de mano", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.4, ToolKind::Axe, ToolTier::Hand, FaceTiles::uniform(tiles::LADDER)),
+    mk(BlockId::OAK_SLAB, "oak_slab", "Losa de roble", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 2.0, ToolKind::Axe, ToolTier::Hand, FaceTiles::uniform(tiles::OAK_PLANKS)),
+    mk(BlockId::STONE_BRICK_SLAB, "stone_brick_slab", "Losa de ladrillos de piedra", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 2.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::uniform(tiles::STONE_BRICKS)),
+    mk(BlockId::OAK_STAIRS, "oak_stairs", "Escaleras de roble", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 2.0, ToolKind::Axe, ToolTier::Hand, FaceTiles::uniform(tiles::OAK_PLANKS)),
+    mk(BlockId::STONE_BRICK_STAIRS, "stone_brick_stairs", "Escaleras de ladrillos de piedra", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 2.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::uniform(tiles::STONE_BRICKS)),
+    mk(BlockId::SIGN, "sign", "Cartel", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 1.0, ToolKind::Axe, ToolTier::Hand, FaceTiles::distinct(tiles::OAK_PLANKS,tiles::OAK_PLANKS,tiles::SIGN)),
+    mk(BlockId::TNT, "tnt", "TNT", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::distinct(tiles::TNT_TOP,tiles::TNT_TOP,tiles::TNT_SIDE)),
+    mk(BlockId::BOOKSHELF, "bookshelf", "Estantería", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 1.5, ToolKind::Axe, ToolTier::Hand, FaceTiles::distinct(tiles::OAK_PLANKS,tiles::OAK_PLANKS,tiles::BOOKSHELF)),
+    mk(BlockId::WOOL_WHITE, "wool_white", "Lana", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 0.8, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WOOL)),
+    mk(BlockId::ENCHANTING_TABLE, "enchanting_table", "Mesa de encantamientos", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 7, 5.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::distinct(tiles::ENCH_TOP,tiles::OBSIDIAN,tiles::ENCH_SIDE)),
+    mk(BlockId::ANVIL, "anvil", "Yunque", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 5.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::uniform(tiles::ANVIL)),
+    mk(BlockId::BREWING_STAND, "brewing_stand", "Soporte para pociones", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 1, 0.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::uniform(tiles::BREWING)),
+    mk(BlockId::FARMLAND, "farmland", "Tierra de cultivo", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 0.6, ToolKind::Shovel, ToolTier::Hand, FaceTiles::distinct(tiles::FARMLAND,tiles::DIRT,tiles::DIRT)),
+    mk(BlockId::FARMLAND_WET, "farmland_wet", "Tierra de cultivo húmeda", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 0.6, ToolKind::Shovel, ToolTier::Hand, FaceTiles::distinct(tiles::FARMLAND_WET,tiles::DIRT,tiles::DIRT)),
+    mk(BlockId::WHEAT_0, "wheat_0", "Trigo (brote)", BlockShape::Cross, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WHEAT_0)),
+    mk(BlockId::WHEAT_1, "wheat_1", "Trigo (crecimiento)", BlockShape::Cross, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WHEAT_1)),
+    mk(BlockId::WHEAT_2, "wheat_2", "Trigo (maduro)", BlockShape::Cross, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WHEAT_2)),
+    mk(BlockId::CARROT_0, "carrot_0", "Zanahorias (brote)", BlockShape::Cross, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::CARROT_0)),
+    mk(BlockId::CARROT_1, "carrot_1", "Zanahorias (maduras)", BlockShape::Cross, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::CARROT_1)),
+    mk(BlockId::EMERALD_ORE, "emerald_ore", "Mena de esmeralda", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 3.0, ToolKind::Pickaxe, ToolTier::Iron, FaceTiles::uniform(tiles::EMERALD_ORE)),
+    mk(BlockId::MOB_SPAWNER, "mob_spawner", "Generador de criaturas", BlockShape::FullCube, RenderPass::Cutout, true, false, false, 0, 5.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::uniform(tiles::SPAWNER)),
+    mk(BlockId::REDSTONE_WIRE_OFF, "redstone_wire", "Cable de redstone", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WIRE_OFF)),
+    mk(BlockId::REDSTONE_WIRE_ON, "redstone_wire_on", "Cable de redstone (activo)", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::WIRE_ON)),
+    mk(BlockId::REDSTONE_TORCH, "redstone_torch", "Antorcha de redstone", BlockShape::Torch, RenderPass::Emissive, false, false, false, 7, 0.0, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::RS_TORCH)),
+    mk(BlockId::LEVER_OFF, "lever", "Palanca", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::LEVER_OFF)),
+    mk(BlockId::LEVER_ON, "lever_on", "Palanca (activa)", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::LEVER_ON)),
+    mk(BlockId::STONE_BUTTON, "stone_button", "Botón de piedra", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::BUTTON)),
+    mk(BlockId::STONE_BUTTON_ON, "stone_button_on", "Botón de piedra (pulsado)", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::BUTTON)),
+    mk(BlockId::PRESSURE_PLATE, "pressure_plate", "Placa de presión", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::uniform(tiles::PLATE)),
+    mk(BlockId::PRESSURE_PLATE_ON, "pressure_plate_on", "Placa de presión (pulsada)", BlockShape::Boxes, RenderPass::Cutout, false, false, false, 0, 0.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::uniform(tiles::PLATE)),
+    mk(BlockId::REDSTONE_LAMP_OFF, "redstone_lamp", "Lámpara de redstone", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 0.3, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::LAMP_OFF)),
+    mk(BlockId::REDSTONE_LAMP_ON, "redstone_lamp_on", "Lámpara de redstone (encendida)", BlockShape::FullCube, RenderPass::Emissive, true, true, false, 15, 0.3, ToolKind::None, ToolTier::Hand, FaceTiles::uniform(tiles::LAMP_ON)),
+    mk(BlockId::PISTON, "piston", "Pistón", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 1.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::distinct(tiles::PISTON_TOP,tiles::PISTON_SIDE,tiles::PISTON_SIDE)),
+    mk(BlockId::PISTON_EXTENDED, "piston_extended", "Pistón (extendido)", BlockShape::FullCube, RenderPass::Opaque, true, true, false, 0, 1.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::distinct(tiles::PISTON_SIDE,tiles::PISTON_SIDE,tiles::PISTON_SIDE)),
+    mk(BlockId::HOPPER, "hopper", "Tolva", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 3.0, ToolKind::Pickaxe, ToolTier::Wood, FaceTiles::uniform(tiles::HOPPER)),
+    mk(BlockId::PISTON_HEAD, "piston_head", "Cabeza de pistón", BlockShape::Boxes, RenderPass::Cutout, true, false, false, 0, 1.5, ToolKind::Pickaxe, ToolTier::Hand, FaceTiles::distinct(tiles::PISTON_TOP,tiles::PISTON_SIDE,tiles::PISTON_SIDE)),
 ];
 
 /// Cantidad total de bloques registrados.
-pub const BLOCK_COUNT: usize = 54;
+pub const BLOCK_COUNT: usize = 94;
+
+/// Caja parcial en dieciseisavos de bloque: `[x0, y0, z0, x1, y1, z1]`.
+pub type BoxSixteenths = [u8; 6];
+
+const FULL: &[BoxSixteenths] = &[[0, 0, 0, 16, 16, 16]];
+
+/// Cajas (en 1/16) que describen la geometría y colisión de bloques con `BlockShape::Boxes`.
+pub fn shape_boxes(id: BlockId) -> &'static [BoxSixteenths] {
+    match id {
+        BlockId::CHEST => &[[1, 0, 1, 15, 14, 15]],
+        BlockId::BED => &[[0, 0, 0, 16, 9, 16]],
+        BlockId::OAK_DOOR_CLOSED => &[[0, 0, 0, 16, 16, 3]],
+        BlockId::OAK_DOOR_OPEN => &[[0, 0, 0, 3, 16, 16]],
+        BlockId::LADDER => &[[0, 0, 15, 16, 16, 16]],
+        BlockId::OAK_SLAB | BlockId::STONE_BRICK_SLAB => &[[0, 0, 0, 16, 8, 16]],
+        BlockId::OAK_STAIRS | BlockId::STONE_BRICK_STAIRS => &[[0, 0, 0, 16, 8, 16], [0, 8, 8, 16, 16, 16]],
+        BlockId::SIGN => &[[7, 0, 7, 9, 9, 9], [1, 9, 7, 15, 15, 9]],
+        BlockId::ENCHANTING_TABLE => &[[0, 0, 0, 16, 12, 16]],
+        BlockId::ANVIL => &[[2, 0, 2, 14, 4, 14], [5, 4, 4, 11, 10, 12], [0, 10, 3, 16, 16, 13]],
+        BlockId::BREWING_STAND => &[[2, 0, 2, 14, 2, 14], [7, 2, 7, 9, 14, 9]],
+        BlockId::FARMLAND | BlockId::FARMLAND_WET => &[[0, 0, 0, 16, 15, 16]],
+        BlockId::REDSTONE_WIRE_OFF | BlockId::REDSTONE_WIRE_ON => &[[0, 0, 0, 16, 1, 16]],
+        BlockId::LEVER_OFF => &[[4, 0, 4, 12, 3, 12], [7, 3, 7, 9, 8, 9]],
+        BlockId::LEVER_ON => &[[4, 0, 4, 12, 3, 12], [7, 3, 7, 9, 12, 9]],
+        BlockId::STONE_BUTTON => &[[5, 0, 6, 11, 2, 10]],
+        BlockId::STONE_BUTTON_ON => &[[5, 0, 6, 11, 1, 10]],
+        BlockId::PRESSURE_PLATE => &[[1, 0, 1, 15, 2, 15]],
+        BlockId::PRESSURE_PLATE_ON => &[[1, 0, 1, 15, 1, 15]],
+        BlockId::HOPPER => &[[0, 10, 0, 16, 16, 16], [4, 4, 4, 12, 10, 12], [6, 0, 6, 10, 4, 10]],
+        BlockId::PISTON_HEAD => &[[0, 12, 0, 16, 16, 16], [6, 0, 6, 10, 12, 10]],
+        _ => FULL,
+    }
+}
+
+/// `true` si el jugador puede trepar el bloque (escaleras de mano).
+#[inline]
+pub fn is_climbable(id: BlockId) -> bool {
+    id == BlockId::LADDER
+}
+
+/// `true` para bloques de la familia redstone (cables, antorcha, palancas, botones, placas, lámparas, pistón, tolva).
+#[inline]
+pub fn is_redstone_component(id: BlockId) -> bool {
+    (BlockId::REDSTONE_WIRE_OFF.0..=BlockId::HOPPER.0).contains(&id.0) || id == BlockId::PISTON_HEAD
+}
