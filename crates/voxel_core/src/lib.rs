@@ -12,12 +12,45 @@ pub mod chunk;
 pub mod entities;
 pub mod furnace;
 pub mod inventory;
+pub mod item_atlas;
 pub mod lighting;
 pub mod meshing;
+pub mod mob_skins;
 pub mod persistence;
 pub mod physics;
+pub mod portal;
 pub mod simulation;
 pub mod worldgen;
+
+use serde::{Deserialize, Serialize};
+
+/// Dimensión activa del mundo.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum DimensionId {
+    #[default]
+    Overworld = 0,
+    Nether = 1,
+    End = 2,
+}
+
+impl DimensionId {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Overworld => "Mundo Principal",
+            Self::Nether => "El Inframundo",
+            Self::End => "El Fin",
+        }
+    }
+
+    pub const fn subdir(self) -> &'static str {
+        match self {
+            Self::Overworld => "",
+            Self::Nether => "dim_nether",
+            Self::End => "dim_end",
+        }
+    }
+}
 
 /// Ancho y largo de un chunk/subchunk en bloques.
 pub const CHUNK_SIZE: usize = 16;

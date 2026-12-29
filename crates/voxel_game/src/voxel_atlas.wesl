@@ -13,7 +13,7 @@ fn fragment(
     var in = vertex_output;
 @if(VERTEX_UVS_A && VERTEX_UVS_B) {
     let tile_step = 1.0 / 16.0;
-    let inset = 0.0008;
+    let inset = 0.5 / 512.0;
     let local_uv = clamp(fract(in.uv), vec2<f32>(0.0), vec2<f32>(0.9999));
     in.uv = in.uv_b + inset + local_uv * (tile_step - 2.0 * inset);
 }

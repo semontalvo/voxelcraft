@@ -10,10 +10,102 @@ use crate::block::BlockId;
 use crate::chunk::{BiomeId, ChunkColumn, SectionStorage};
 use crate::furnace::FurnaceState;
 use crate::inventory::Inventory;
-use crate::{CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_VOLUME};
+use crate::{CHUNK_SIZE, DimensionId, SECTIONS_PER_CHUNK, SECTION_VOLUME};
 
 const MAGIC: &[u8; 4] = b"VCR1";
 const FORMAT_VERSION: u8 = 1;
+
+/// Configuración persistente del usuario (`settings.json`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserSettings {
+    #[serde(default)]
+    pub fullscreen: bool,
+    #[serde(default = "default_render_distance")]
+    pub render_distance: i32,
+    #[serde(default = "default_fov")]
+    pub fov_deg: f32,
+    #[serde(default = "default_sensitivity")]
+    pub mouse_sensitivity: f32,
+    #[serde(default)]
+    pub camera_mode: u8,
+}
+
+fn default_render_distance() -> i32 {
+    8
+}
+fn default_fov() -> f32 {
+    75.0
+}
+fn default_sensitivity() -> f32 {
+    0.0022
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            fullscreen: false,
+            render_distance: default_render_distance(),
+            fov_deg: default_fov(),
+            mouse_sensitivity: default_sensitivity(),
+            camera_mode: 0,
+        }
+    }
+}
+
+pub fn load_user_settings(data_root: &Path) -> UserSettings {
+    fs::read(data_root.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_user_settings(data_root: &Path, settings: &UserSettings) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(settings)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    atomic_write(&data_root.join("settings.json"), &json)
+}
+
+/// Resumen de un mundo guardado para mostrar en el selector del Menú Principal.
+#[derive(Clone, Debug)]
+pub struct WorldSummary {
+    pub folder_name: String,
+    pub display_name: String,
+    pub seed: u64,
+    pub creative_mode: bool,
+    pub dimension: DimensionId,
+    pub dragon_defeated: bool,
+    pub play_time_secs: f64,
+}
+
+/// Lista todos los mundos válidos en `saves_dir`.
+pub fn list_saved_worlds(saves_dir: &Path) -> Vec<WorldSummary> {
+    let Ok(entries) = fs::read_dir(saves_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(folder_name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+            continue;
+        };
+        if let Some(meta) = load_world_meta(&path) {
+            out.push(WorldSummary {
+                folder_name,
+                display_name: meta.world_name,
+                seed: meta.seed,
+                creative_mode: meta.creative_mode,
+                dimension: meta.dimension,
+                dragon_defeated: meta.dragon_defeated,
+                play_time_secs: meta.play_time_secs,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.folder_name.cmp(&b.folder_name));
+    out
+}
 
 /// Metadatos serializados del mundo.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,6 +122,30 @@ pub struct WorldMeta {
     pub inventory: Inventory,
     #[serde(default)]
     pub furnaces: Vec<([i32; 3], FurnaceState)>,
+    #[serde(default)]
+    pub dimension: DimensionId,
+    #[serde(default = "default_return_pos")]
+    pub overworld_return_pos: [f32; 3],
+    #[serde(default)]
+    pub stronghold_pos: [i32; 3],
+    #[serde(default)]
+    pub dragon_defeated: bool,
+    #[serde(default)]
+    pub end_crystals_alive: Vec<[i32; 3]>,
+    #[serde(default)]
+    pub blocks_mined: u64,
+    #[serde(default)]
+    pub mobs_defeated: u64,
+    #[serde(default)]
+    pub play_time_secs: f64,
+    #[serde(default)]
+    pub visited_nether: bool,
+    #[serde(default)]
+    pub visited_end: bool,
+}
+
+fn default_return_pos() -> [f32; 3] {
+    [8.5, 90.0, 8.5]
 }
 
 impl WorldMeta {
@@ -46,12 +162,26 @@ impl WorldMeta {
             hunger: 20.0,
             inventory: Inventory::new_starter(),
             furnaces: Vec::new(),
+            dimension: DimensionId::Overworld,
+            overworld_return_pos: [8.5, 90.0, 8.5],
+            stronghold_pos: [0, 42, 0],
+            dragon_defeated: false,
+            end_crystals_alive: Vec::new(),
+            blocks_mined: 0,
+            mobs_defeated: 0,
+            play_time_secs: 0.0,
+            visited_nether: false,
+            visited_end: false,
         }
     }
 }
 
-fn chunk_path(world_dir: &Path, cx: i32, cz: i32) -> PathBuf {
-    world_dir.join("chunks").join(format!("c.{cx}.{cz}.vcr"))
+fn chunk_path_dim(world_dir: &Path, dim: DimensionId, cx: i32, cz: i32) -> PathBuf {
+    let base = match dim {
+        DimensionId::Overworld => world_dir.to_path_buf(),
+        other => world_dir.join(other.subdir()),
+    };
+    base.join("chunks").join(format!("c.{cx}.{cz}.vcr"))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -164,12 +294,20 @@ pub fn decode_chunk(compressed: &[u8]) -> Option<ChunkColumn> {
     Some(col)
 }
 
-pub fn save_chunk(world_dir: &Path, col: &ChunkColumn) -> io::Result<()> {
+pub fn save_chunk_dim(world_dir: &Path, dim: DimensionId, col: &ChunkColumn) -> io::Result<()> {
     let bytes = encode_chunk(col);
-    atomic_write(&chunk_path(world_dir, col.pos.0, col.pos.1), &bytes)
+    atomic_write(&chunk_path_dim(world_dir, dim, col.pos.0, col.pos.1), &bytes)
+}
+
+pub fn load_chunk_dim(world_dir: &Path, dim: DimensionId, cx: i32, cz: i32) -> Option<ChunkColumn> {
+    let bytes = fs::read(chunk_path_dim(world_dir, dim, cx, cz)).ok()?;
+    decode_chunk(&bytes)
+}
+
+pub fn save_chunk(world_dir: &Path, col: &ChunkColumn) -> io::Result<()> {
+    save_chunk_dim(world_dir, DimensionId::Overworld, col)
 }
 
 pub fn load_chunk(world_dir: &Path, cx: i32, cz: i32) -> Option<ChunkColumn> {
-    let bytes = fs::read(chunk_path(world_dir, cx, cz)).ok()?;
-    decode_chunk(&bytes)
+    load_chunk_dim(world_dir, DimensionId::Overworld, cx, cz)
 }

@@ -103,6 +103,8 @@ pub enum MobKind {
     Cow,
     Zombie,
     Slime,
+    VoidStalker,
+    BlazeSpirit,
 }
 
 impl MobKind {
@@ -112,6 +114,8 @@ impl MobKind {
             Self::Cow => "Vaca",
             Self::Zombie => "Zombi",
             Self::Slime => "Slime",
+            Self::VoidStalker => "Acechador del Vacío",
+            Self::BlazeSpirit => "Espíritu Ígneo",
         }
     }
 
@@ -120,13 +124,16 @@ impl MobKind {
             Self::Pig | Self::Cow => 10.0,
             Self::Zombie => 20.0,
             Self::Slime => 12.0,
+            Self::VoidStalker => 30.0,
+            Self::BlazeSpirit => 24.0,
         }
     }
 
     pub const fn half_width(self) -> f32 {
         match self {
             Self::Pig | Self::Cow => 0.45,
-            Self::Zombie => 0.35,
+            Self::Zombie | Self::BlazeSpirit => 0.35,
+            Self::VoidStalker => 0.32,
             Self::Slime => 0.48,
         }
     }
@@ -137,6 +144,8 @@ impl MobKind {
             Self::Cow => 1.35,
             Self::Zombie => 1.85,
             Self::Slime => 0.95,
+            Self::VoidStalker => 2.75,
+            Self::BlazeSpirit => 1.75,
         }
     }
 
@@ -146,17 +155,24 @@ impl MobKind {
             Self::Cow => 1.9,
             Self::Zombie => 2.65,
             Self::Slime => 2.2,
+            Self::VoidStalker => 3.6,
+            Self::BlazeSpirit => 2.4,
         }
     }
 
     pub const fn is_hostile(self) -> bool {
-        matches!(self, Self::Zombie | Self::Slime)
+        matches!(
+            self,
+            Self::Zombie | Self::Slime | Self::VoidStalker | Self::BlazeSpirit
+        )
     }
 
     pub const fn attack_damage(self) -> f32 {
         match self {
             Self::Zombie => 3.0,
             Self::Slime => 2.0,
+            Self::VoidStalker => 5.0,
+            Self::BlazeSpirit => 4.0,
             _ => 0.0,
         }
     }
@@ -167,7 +183,7 @@ impl MobKind {
 
     pub fn drop_table(self, seed: u64) -> Vec<ItemStack> {
         match self {
-            Self::Pig => vec![ItemStack::new(ItemId::RAW_BEEF, 1 + (seed % 2) as u8)],
+            Self::Pig => vec![ItemStack::new(ItemId::RAW_PORK, 1 + (seed % 2) as u8)],
             Self::Cow => vec![ItemStack::new(ItemId::RAW_BEEF, 1 + (seed % 3) as u8)],
             Self::Zombie => {
                 if seed.is_multiple_of(3) {
@@ -177,6 +193,8 @@ impl MobKind {
                 }
             }
             Self::Slime => vec![ItemStack::new(ItemId::CLAY, 1 + (seed % 2) as u8)],
+            Self::VoidStalker => vec![ItemStack::new(ItemId::VOID_PEARL, 1 + (seed % 2) as u8)],
+            Self::BlazeSpirit => vec![ItemStack::new(ItemId::BLAZE_ROD, 1 + (seed % 2) as u8)],
         }
     }
 }
@@ -455,3 +473,274 @@ pub fn apply_mob_hit(mob: &mut MobSim, damage: f32, knockback_dir: [f32; 3]) -> 
         false
     }
 }
+
+/// Cristal curativo del Vacío colocado sobre cada pilar de obsidiana en El Fin.
+#[derive(Clone, Debug)]
+pub struct EndCrystalSim {
+    pub pos: [f32; 3],
+    pub alive: bool,
+    pub bob_phase: f32,
+}
+
+impl EndCrystalSim {
+    pub fn new(top: [i32; 3], phase: f32) -> Self {
+        Self {
+            pos: [top[0] as f32 + 0.5, top[1] as f32 + 1.5, top[2] as f32 + 0.5],
+            alive: true,
+            bob_phase: phase,
+        }
+    }
+
+    pub fn aabb(&self) -> ([f32; 3], [f32; 3]) {
+        (
+            [self.pos[0] - 0.85, self.pos[1] - 0.85, self.pos[2] - 0.85],
+            [self.pos[0] + 0.85, self.pos[1] + 0.85, self.pos[2] + 0.85],
+        )
+    }
+}
+
+/// Fase de comportamiento del jefe final **Dragón del Vacío**.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum DragonPhase {
+    Orbiting,
+    Diving,
+    Perching,
+    Defeated,
+}
+
+/// Estado completo del jefe final **Dragón del Vacío**.
+#[derive(Clone, Debug)]
+pub struct VoidDragonSim {
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: f32,
+    pub max_health: f32,
+    pub phase: DragonPhase,
+    pub phase_timer: f32,
+    pub orbit_angle: f32,
+    pub wing_phase: f32,
+    pub attack_cooldown: f32,
+    pub hurt_timer: f32,
+    pub linked_crystal: Option<usize>,
+}
+
+impl Default for VoidDragonSim {
+    fn default() -> Self {
+        Self {
+            pos: [24.0, 82.0, 0.0],
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            health: 200.0,
+            max_health: 200.0,
+            phase: DragonPhase::Orbiting,
+            phase_timer: 8.0,
+            orbit_angle: 0.0,
+            wing_phase: 0.0,
+            attack_cooldown: 0.0,
+            hurt_timer: 0.0,
+            linked_crystal: None,
+        }
+    }
+}
+
+impl VoidDragonSim {
+    pub fn aabb(&self) -> ([f32; 3], [f32; 3]) {
+        (
+            [self.pos[0] - 2.6, self.pos[1] - 1.6, self.pos[2] - 2.6],
+            [self.pos[0] + 2.6, self.pos[1] + 2.0, self.pos[2] + 2.6],
+        )
+    }
+
+    pub fn apply_hit(&mut self, dmg: f32) -> bool {
+        if self.phase == DragonPhase::Defeated {
+            return false;
+        }
+        self.health = (self.health - dmg).max(0.0);
+        self.hurt_timer = 0.32;
+        if self.health <= 0.0 {
+            self.phase = DragonPhase::Defeated;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Avanza la IA del Dragón del Vacío, su curación desde los cristales vivos y el daño al jugador.
+pub fn step_void_dragon(
+    dragon: &mut VoidDragonSim,
+    crystals: &[EndCrystalSim],
+    player_pos: [f32; 3],
+    dt: f32,
+) -> f32 {
+    if dragon.phase == DragonPhase::Defeated {
+        return 0.0;
+    }
+    let dt = dt.clamp(0.0, 0.05);
+    dragon.hurt_timer = (dragon.hurt_timer - dt).max(0.0);
+    dragon.attack_cooldown = (dragon.attack_cooldown - dt).max(0.0);
+    dragon.wing_phase += dt * if dragon.phase == DragonPhase::Perching { 2.8 } else { 6.0 };
+    dragon.phase_timer -= dt;
+
+    // Enlace al cristal vivo más cercano (cura +2.5 HP/s)
+    let mut best: Option<(usize, f32)> = None;
+    for (i, c) in crystals.iter().enumerate() {
+        if !c.alive {
+            continue;
+        }
+        let dx = c.pos[0] - dragon.pos[0];
+        let dy = c.pos[1] - dragon.pos[1];
+        let dz = c.pos[2] - dragon.pos[2];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 <= 42.0 * 42.0 && best.map(|(_, bd)| d2 < bd).unwrap_or(true) {
+            best = Some((i, d2));
+        }
+    }
+    dragon.linked_crystal = best.map(|(i, _)| i);
+    if dragon.linked_crystal.is_some() {
+        dragon.health = (dragon.health + 2.5 * dt).min(dragon.max_health);
+    }
+
+    let target = match dragon.phase {
+        DragonPhase::Orbiting => {
+            dragon.orbit_angle += dt * 0.42;
+            let r = 24.0;
+            if dragon.phase_timer <= 0.0 {
+                dragon.phase = DragonPhase::Diving;
+                dragon.phase_timer = 4.5;
+            }
+            [
+                dragon.orbit_angle.cos() * r,
+                76.0 + (dragon.orbit_angle * 2.0).sin() * 6.0,
+                dragon.orbit_angle.sin() * r,
+            ]
+        }
+        DragonPhase::Diving => {
+            if dragon.phase_timer <= 0.0 {
+                dragon.phase = DragonPhase::Perching;
+                dragon.phase_timer = 7.0;
+            }
+            [player_pos[0], player_pos[1] + 2.0, player_pos[2]]
+        }
+        DragonPhase::Perching => {
+            if dragon.phase_timer <= 0.0 {
+                dragon.phase = DragonPhase::Orbiting;
+                dragon.phase_timer = 9.0;
+            }
+            [0.5, 67.2, 0.5]
+        }
+        DragonPhase::Defeated => dragon.pos,
+    };
+
+    let dx = target[0] - dragon.pos[0];
+    let dy = target[1] - dragon.pos[1];
+    let dz = target[2] - dragon.pos[2];
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(0.01);
+    let max_speed: f32 = match dragon.phase {
+        DragonPhase::Orbiting => 10.5,
+        DragonPhase::Diving => 13.0,
+        DragonPhase::Perching => 7.0,
+        DragonPhase::Defeated => 0.0,
+    };
+    let desired_vx = dx / dist * max_speed.min(dist * 2.5);
+    let desired_vy = dy / dist * max_speed.min(dist * 2.5);
+    let desired_vz = dz / dist * max_speed.min(dist * 2.5);
+    let blend = (dt * 3.5).clamp(0.0, 1.0);
+    dragon.vel[0] += (desired_vx - dragon.vel[0]) * blend;
+    dragon.vel[1] += (desired_vy - dragon.vel[1]) * blend;
+    dragon.vel[2] += (desired_vz - dragon.vel[2]) * blend;
+    dragon.pos[0] += dragon.vel[0] * dt;
+    dragon.pos[1] += dragon.vel[1] * dt;
+    dragon.pos[2] += dragon.vel[2] * dt;
+
+    let spd_xz = dragon.vel[0].hypot(dragon.vel[2]);
+    if spd_xz > 0.4 {
+        dragon.yaw = (-dragon.vel[0]).atan2(-dragon.vel[2]);
+        dragon.pitch = (dragon.vel[1] / spd_xz).atan().clamp(-0.6, 0.6);
+    }
+
+    // Daño por impacto al acercarse
+    let px = player_pos[0] - dragon.pos[0];
+    let py = player_pos[1] + 0.9 - dragon.pos[1];
+    let pz = player_pos[2] - dragon.pos[2];
+    if px * px + py * py + pz * pz <= 3.4 * 3.4 && dragon.attack_cooldown <= 0.0 {
+        dragon.attack_cooldown = 1.6;
+        return 5.0;
+    }
+    0.0
+}
+
+/// Tipo de proyectil en vuelo.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ProjectileKind {
+    Arrow,
+    Fireball,
+    ThrownVoidEye,
+}
+
+/// Proyectil físico o guía hacia el Santuario del Fin.
+#[derive(Clone, Debug)]
+pub struct ProjectileSim {
+    pub kind: ProjectileKind,
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub age: f32,
+    pub max_age: f32,
+    pub target_pos: Option<[f32; 3]>,
+}
+
+/// Avanza un proyectil. Devuelve `true` si debe eliminarse (impacto o expiración).
+pub fn step_projectile(proj: &mut ProjectileSim, world: &VoxelWorldData, dt: f32) -> bool {
+    let dt = dt.clamp(0.0, 0.05);
+    proj.age += dt;
+    if proj.age >= proj.max_age {
+        return true;
+    }
+    match proj.kind {
+        ProjectileKind::ThrownVoidEye => {
+            if let Some(t) = proj.target_pos {
+                let dx = t[0] - proj.pos[0];
+                let dz = t[2] - proj.pos[2];
+                let len = dx.hypot(dz).max(0.01);
+                proj.vel[0] = (dx / len) * 6.5;
+                proj.vel[2] = (dz / len) * 6.5;
+                proj.vel[1] = if proj.age < 1.2 { 2.6 } else { 0.4 };
+            }
+            proj.pos[0] += proj.vel[0] * dt;
+            proj.pos[1] += proj.vel[1] * dt;
+            proj.pos[2] += proj.vel[2] * dt;
+            false
+        }
+        ProjectileKind::Arrow => {
+            proj.vel[1] -= GRAVITY * 0.45 * dt;
+            proj.pos[0] += proj.vel[0] * dt;
+            proj.pos[1] += proj.vel[1] * dt;
+            proj.pos[2] += proj.vel[2] * dt;
+            world
+                .get_block(
+                    proj.pos[0].floor() as i32,
+                    proj.pos[1].floor() as i32,
+                    proj.pos[2].floor() as i32,
+                )
+                .def()
+                .is_solid
+        }
+        ProjectileKind::Fireball => {
+            proj.pos[0] += proj.vel[0] * dt;
+            proj.pos[1] += proj.vel[1] * dt;
+            proj.pos[2] += proj.vel[2] * dt;
+            world
+                .get_block(
+                    proj.pos[0].floor() as i32,
+                    proj.pos[1].floor() as i32,
+                    proj.pos[2].floor() as i32,
+                )
+                .def()
+                .is_solid
+        }
+    }
+}
+

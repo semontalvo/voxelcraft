@@ -26,6 +26,8 @@ pub enum BiomeId {
     SnowyMountains = 5,
     Ocean = 6,
     River = 7,
+    NetherWastes = 8,
+    TheEnd = 9,
 }
 
 impl BiomeId {
@@ -39,6 +41,8 @@ impl BiomeId {
             5 => Self::SnowyMountains,
             6 => Self::Ocean,
             7 => Self::River,
+            8 => Self::NetherWastes,
+            9 => Self::TheEnd,
             _ => Self::Plains,
         }
     }
@@ -53,6 +57,8 @@ impl BiomeId {
             Self::SnowyMountains => "Montañas nevadas",
             Self::Ocean => "Océano",
             Self::River => "Río",
+            Self::NetherWastes => "Yermos del Inframundo",
+            Self::TheEnd => "Isla del Fin",
         }
     }
 
@@ -67,6 +73,8 @@ impl BiomeId {
             Self::SnowyMountains => [0.68, 0.78, 0.68],
             Self::Ocean => [0.48, 0.72, 0.39],
             Self::River => [0.50, 0.75, 0.40],
+            Self::NetherWastes => [0.62, 0.36, 0.28],
+            Self::TheEnd => [0.62, 0.56, 0.68],
         }
     }
 
@@ -81,6 +89,8 @@ impl BiomeId {
             Self::SnowyMountains => [0.52, 0.68, 0.52],
             Self::Ocean => [0.40, 0.68, 0.30],
             Self::River => [0.42, 0.70, 0.31],
+            Self::NetherWastes => [0.54, 0.28, 0.22],
+            Self::TheEnd => [0.56, 0.46, 0.64],
         }
     }
 }

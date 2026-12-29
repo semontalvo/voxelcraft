@@ -7,25 +7,36 @@ mod atlas_plugin;
 mod atmosphere_plugin;
 mod entities_plugin;
 mod hud_plugin;
+mod inventory_ui;
+mod menu_ui;
+mod mesh_helpers;
 mod player_plugin;
 mod simulation_plugin;
 mod state;
+mod window_plugin;
 mod world_plugin;
 
 use std::path::PathBuf;
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
-use bevy::window::PresentMode;
+use bevy::window::{MonitorSelection, PresentMode, WindowMode};
 use voxel_core::atlas::{export_atlas_png, export_template_pack, load_atlas_with_pack};
+use voxel_core::persistence::load_user_settings;
 
 use crate::atlas_plugin::AtlasPlugin;
 use crate::atmosphere_plugin::AtmospherePlugin;
 use crate::entities_plugin::EntitiesPlugin;
 use crate::hud_plugin::HudPlugin;
+use crate::inventory_ui::InventoryUiPlugin;
+use crate::menu_ui::MenuUiPlugin;
 use crate::player_plugin::PlayerPlugin;
 use crate::simulation_plugin::SimulationPlugin;
-use crate::state::{GameConfig, GameSession};
+use crate::state::{
+    CameraPerspective, GameConfig, GameSession, InventoryUiState, ReturnToMenuMessage,
+    StartWorldMessage, SwitchDimensionMessage, WorldProgress,
+};
+use crate::window_plugin::{AppSettings, WindowSetupPlugin};
 use crate::world_plugin::WorldPlugin;
 
 fn exe_dir() -> Option<PathBuf> {
@@ -54,7 +65,7 @@ fn resolve_data_root(force_portable: bool) -> PathBuf {
     PathBuf::from(".")
 }
 
-fn parse_args() -> (GameConfig, Option<PathBuf>, Option<PathBuf>) {
+fn parse_args() -> (GameConfig, AppSettings, Option<PathBuf>, Option<PathBuf>) {
     let mut world_name = "mundo_principal".to_string();
     let mut seed: u64 = 2026_1228;
     let mut pack_dir: Option<PathBuf> = None;
@@ -98,6 +109,8 @@ fn parse_args() -> (GameConfig, Option<PathBuf>, Option<PathBuf>) {
     }
 
     let data_root = resolve_data_root(force_portable);
+    let saves_dir = data_root.join("saves");
+    let user_settings = load_user_settings(&data_root);
 
     if pack_dir.is_none() {
         let candidates = [
@@ -110,20 +123,23 @@ fn parse_args() -> (GameConfig, Option<PathBuf>, Option<PathBuf>) {
         pack_dir = candidates.into_iter().find(|p| p.exists());
     }
 
-    let world_dir = data_root.join("saves").join(&world_name);
+    let world_dir = saves_dir.join(&world_name);
     let config = GameConfig {
+        data_root,
+        saves_dir,
         world_name,
         seed,
         world_dir,
         pack_dir,
-        render_distance: 8,
-        fov_deg: 75.0,
+        render_distance: user_settings.render_distance.clamp(4, 16),
+        fov_deg: user_settings.fov_deg.clamp(60.0, 110.0),
+        mouse_sensitivity: user_settings.mouse_sensitivity.clamp(0.0005, 0.008),
     };
-    (config, export_atlas, export_pack)
+    (config, AppSettings(user_settings), export_atlas, export_pack)
 }
 
 fn main() {
-    let (config, export_atlas, export_pack) = parse_args();
+    let (config, settings, export_atlas, export_pack) = parse_args();
 
     if export_atlas.is_some() || export_pack.is_some() {
         let atlas = load_atlas_with_pack(config.pack_dir.as_deref());
@@ -145,15 +161,30 @@ fn main() {
         return;
     }
 
+    let window_mode = if settings.0.fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    };
+    let mut session = GameSession::default();
+    session.perspective = CameraPerspective::from_u8(settings.0.camera_mode);
+
     App::new()
         .insert_resource(config)
-        .init_resource::<GameSession>()
+        .insert_resource(settings)
+        .insert_resource(session)
+        .init_resource::<WorldProgress>()
+        .init_resource::<InventoryUiState>()
+        .add_message::<StartWorldMessage>()
+        .add_message::<SwitchDimensionMessage>()
+        .add_message::<ReturnToMenuMessage>()
         .insert_resource(Time::<Fixed>::from_hz(20.0))
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "VoxelCraft v0.2.0 — Rust + Bevy".into(),
+                    title: "VoxelCraft v1.0.0 — Rust + Bevy".into(),
                     resolution: (1280, 720).into(),
+                    mode: window_mode,
                     present_mode: PresentMode::AutoVsync,
                     ..default()
                 }),
@@ -162,6 +193,7 @@ fn main() {
             FrameTimeDiagnosticsPlugin::default(),
         ))
         .add_plugins((
+            WindowSetupPlugin,
             AtlasPlugin,
             WorldPlugin,
             AtmospherePlugin,
@@ -169,6 +201,8 @@ fn main() {
             PlayerPlugin,
             SimulationPlugin,
             HudPlugin,
+            MenuUiPlugin,
+            InventoryUiPlugin,
         ))
         .run();
 }

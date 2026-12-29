@@ -522,20 +522,171 @@ fn procedural_atlas_and_external_pack_override() {
     assert_eq!(atlas.height, ATLAS_PX);
     assert_eq!(atlas.rgba.len(), (ATLAS_PX * ATLAS_PX * 4) as usize);
     assert_eq!(atlas.overrides_loaded, 0);
-    let dirt_idx = ((2 * 16 + 4) * 4) as usize;
+    let dirt_idx = ((2 * 32 + 4) * 4) as usize;
     assert_eq!(atlas.rgba[dirt_idx + 3], 255);
 
     let tmp_dir = std::env::temp_dir().join("voxelcraft_test_pack");
     let blocks_dir = tmp_dir.join("blocks");
     let _ = std::fs::remove_dir_all(&tmp_dir);
     std::fs::create_dir_all(&blocks_dir).unwrap();
-    let custom = ImageBuffer::from_pixel(16, 16, Rgba([255u8, 0, 128, 255]));
+    let custom = ImageBuffer::from_pixel(32, 32, Rgba([255u8, 0, 128, 255]));
     custom.save(blocks_dir.join("dirt.png")).unwrap();
 
     let overridden = load_atlas_with_pack(Some(&tmp_dir));
     assert_eq!(overridden.overrides_loaded, 1);
     assert_eq!(&overridden.rgba[dirt_idx..dirt_idx + 4], &[255, 0, 128, 255]);
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn item_atlas_and_mob_skins_have_valid_dimensions_and_pixels() {
+    use voxel_core::item_atlas::{ITEM_ATLAS_PX, build_item_ui_atlas, hud_icons, item_sprite_index};
+    use voxel_core::mob_skins::{SKIN_PX, SkinKind, build_skin, build_skins_contact_sheet};
+
+    let blocks = load_atlas_with_pack(None);
+    assert_eq!(blocks.width, 512);
+    let items = build_item_ui_atlas(&blocks);
+    assert_eq!(items.width, ITEM_ATLAS_PX);
+    assert_eq!(items.rgba.len(), (ITEM_ATLAS_PX * ITEM_ATLAS_PX * 4) as usize);
+
+    // Verificar que el bloque isométrico de césped, espada de diamante y corazón tienen píxeles opacos.
+    for cell in [
+        item_sprite_index(ItemId::GRASS_BLOCK),
+        item_sprite_index(ItemId::DIAMOND_SWORD),
+        item_sprite_index(ItemId::VOID_EYE),
+        hud_icons::HEART_FULL,
+        hud_icons::PLAYER_PORTRAIT,
+    ] {
+        let ox = (cell as u32 % 16) * 32;
+        let oy = (cell as u32 / 16) * 32;
+        let mut opaque = 0;
+        for y in 0..32 {
+            for x in 0..32 {
+                let idx = (((oy + y) * ITEM_ATLAS_PX + (ox + x)) * 4) as usize;
+                if items.rgba[idx + 3] > 200 {
+                    opaque += 1;
+                }
+            }
+        }
+        assert!(opaque > 80, "celda {cell} tiene muy pocos píxeles opacos: {opaque}");
+    }
+
+    for &kind in SkinKind::ALL {
+        let skin = build_skin(kind);
+        assert_eq!(skin.len(), (SKIN_PX * SKIN_PX * 4) as usize);
+    }
+    let sheet = build_skins_contact_sheet();
+    assert_eq!(sheet.width, SKIN_PX * 3);
+}
+
+#[test]
+fn crafting_grid_matches_shaped_and_shapeless_recipes() {
+    use voxel_core::inventory::{click_item_slot, match_crafting_grid};
+
+    // Tablones + Palos en cuadrícula 2×2
+    let mut g = [None; 9];
+    g[0] = Some(ItemStack::new(ItemId::OAK_LOG, 1));
+    let (_, out) = match_crafting_grid(&g, 2).expect("tronco debe dar tablones");
+    assert_eq!(out.item, ItemId::OAK_PLANKS);
+    assert_eq!(out.count, 4);
+
+    // Ojo del Vacío (shapeless)
+    let mut eye_g = [None; 9];
+    eye_g[0] = Some(ItemStack::new(ItemId::VOID_PEARL, 1));
+    eye_g[4] = Some(ItemStack::new(ItemId::BLAZE_POWDER, 1));
+    let (_, out) = match_crafting_grid(&eye_g, 2).expect("perla + polvo ígneo -> ojo del vacío");
+    assert_eq!(out.item, ItemId::VOID_EYE);
+
+    // Pico de piedra en 3×3 (no debe coincidir en 2×2)
+    let mut pick = [None; 9];
+    pick[0] = Some(ItemStack::new(ItemId::COBBLESTONE, 1));
+    pick[1] = Some(ItemStack::new(ItemId::COBBLESTONE, 1));
+    pick[2] = Some(ItemStack::new(ItemId::COBBLESTONE, 1));
+    pick[4] = Some(ItemStack::new(ItemId::STICK, 1));
+    pick[7] = Some(ItemStack::new(ItemId::STICK, 1));
+    assert!(match_crafting_grid(&pick, 2).is_none());
+    let (_, out) = match_crafting_grid(&pick, 3).expect("pico de piedra 3x3");
+    assert_eq!(out.item, ItemId::STONE_PICKAXE);
+
+    // Interacción clic izquierdo / derecho
+    let mut slot = Some(ItemStack::new(ItemId::COBBLESTONE, 5));
+    let mut cursor = None;
+    click_item_slot(&mut slot, &mut cursor, true);
+    assert_eq!(cursor.unwrap().count, 3);
+    assert_eq!(slot.unwrap().count, 2);
+}
+
+#[test]
+fn nether_and_end_portals_and_dimensions_work() {
+    use voxel_core::DimensionId;
+    use voxel_core::portal::{
+        activate_end_return_portal, try_activate_end_portal, try_ignite_nether_portal,
+    };
+    use voxel_core::worldgen::{end_pillar_tops, stronghold_center};
+
+    let mut world = VoxelWorldData::new();
+    world.insert_chunk(ChunkColumn::new(0, 0));
+
+    // Marco 4×5 de obsidiana en XY
+    for y in 64..=68 {
+        for x in 4..=7 {
+            if y == 64 || y == 68 || x == 4 || x == 7 {
+                world.set_block(x, y, 4, BlockId::OBSIDIAN);
+            }
+        }
+    }
+    let ignited = try_ignite_nether_portal(&mut world, [5, 65, 4]);
+    assert_eq!(ignited.unwrap().len(), 6);
+    assert_eq!(world.get_block(5, 65, 4), BlockId::NETHER_PORTAL);
+
+    // Anillo 5×5 del Portal del Fin
+    for dz in -2i32..=2 {
+        for dx in -2i32..=2 {
+            let on_ring = dx.abs() == 2 || dz.abs() == 2;
+            let is_corner = dx.abs() == 2 && dz.abs() == 2;
+            if on_ring && !is_corner {
+                world.set_block(8 + dx, 42, 8 + dz, BlockId::END_PORTAL_FRAME_LIT);
+            }
+        }
+    }
+    let end_p = try_activate_end_portal(&mut world, [10, 42, 8]);
+    assert_eq!(end_p.unwrap().len(), 9);
+    assert_eq!(world.get_block(8, 42, 8), BlockId::END_PORTAL);
+
+    // Generación de las 3 dimensiones
+    let world_gen = WorldGenerator::new(2026_1228);
+    let sh = stronghold_center(2026_1228);
+    assert!((sh[0] as f32).hypot(sh[2] as f32) >= 175.0);
+    let nether_col = world_gen.generate_chunk_for_dim(DimensionId::Nether, 0, 0);
+    assert_eq!(nether_col.get_block(8, 0, 8), BlockId::BEDROCK);
+    assert_eq!(nether_col.get_block(8, 127, 8), BlockId::BEDROCK);
+    assert_eq!(nether_col.get_block(8, 47, 8), BlockId::NETHER_BRICKS);
+
+    let end_col = world_gen.generate_chunk_for_dim(DimensionId::End, 0, 0);
+    assert_eq!(end_col.get_block(0, 64, 0), BlockId::BEDROCK);
+    assert_eq!(end_pillar_tops().len(), 6);
+
+    // Activar portal de retorno en El Fin
+    let mut end_world = VoxelWorldData::new();
+    end_world.insert_chunk(end_col);
+    activate_end_return_portal(&mut end_world);
+    assert_eq!(end_world.get_block(0, 68, 0), BlockId::DRAGON_EGG);
+    assert_eq!(end_world.get_block(1, 64, 0), BlockId::END_PORTAL);
+}
+
+#[test]
+fn void_dragon_heals_from_crystal_and_can_be_defeated() {
+    use voxel_core::entities::{DragonPhase, EndCrystalSim, VoidDragonSim, step_void_dragon};
+
+    let crystals = vec![EndCrystalSim::new([28, 82, 0], 0.0)];
+    let mut dragon = VoidDragonSim::default();
+    dragon.health = 150.0;
+    let _ = step_void_dragon(&mut dragon, &crystals, [0.0, 65.0, 30.0], 0.05);
+    assert_eq!(dragon.linked_crystal, Some(0));
+    assert!(dragon.health > 150.0, "el dragón debe curarse del cristal vivo");
+
+    assert!(dragon.apply_hit(200.0));
+    assert_eq!(dragon.phase, DragonPhase::Defeated);
 }
 
 #[test]

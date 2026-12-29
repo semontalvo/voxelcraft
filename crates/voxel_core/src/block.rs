@@ -49,6 +49,18 @@ impl BlockId {
     pub const OAK_SAPLING: Self = Self(39);
     pub const OBSIDIAN: Self = Self(40);
     pub const FURNACE_LIT: Self = Self(41);
+    pub const NETHERRACK: Self = Self(42);
+    pub const NETHER_BRICKS: Self = Self(43);
+    pub const SOUL_SAND: Self = Self(44);
+    pub const NETHER_PORTAL: Self = Self(45);
+    pub const FIRE: Self = Self(46);
+    pub const END_STONE: Self = Self(47);
+    pub const END_PORTAL_FRAME: Self = Self(48);
+    pub const END_PORTAL_FRAME_LIT: Self = Self(49);
+    pub const END_PORTAL: Self = Self(50);
+    pub const DRAGON_EGG: Self = Self(51);
+    pub const MOSSY_STONE_BRICKS: Self = Self(52);
+    pub const MAGMA_BLOCK: Self = Self(53);
 
     #[inline]
     pub const fn is_air(self) -> bool {
@@ -224,6 +236,19 @@ pub mod tiles {
     pub const OAK_SAPLING: u16 = 46;
     pub const OBSIDIAN: u16 = 47;
     pub const FURNACE_FRONT_LIT: u16 = 48;
+    pub const NETHERRACK: u16 = 49;
+    pub const NETHER_BRICKS: u16 = 50;
+    pub const SOUL_SAND: u16 = 51;
+    pub const NETHER_PORTAL: u16 = 52;
+    pub const FIRE: u16 = 53;
+    pub const END_STONE: u16 = 54;
+    pub const END_PORTAL_FRAME_TOP: u16 = 55;
+    pub const END_PORTAL_FRAME_SIDE: u16 = 56;
+    pub const END_PORTAL_FRAME_LIT_TOP: u16 = 57;
+    pub const END_PORTAL: u16 = 58;
+    pub const DRAGON_EGG: u16 = 59;
+    pub const MOSSY_STONE_BRICKS: u16 = 60;
+    pub const MAGMA_BLOCK: u16 = 61;
 }
 
 /// Tabla estática indexada directamente por `BlockId.0`.
@@ -1118,7 +1143,267 @@ pub static BLOCK_DEFS: &[BlockDef] = &[
         tint_top: false,
         tint_all: false,
     },
+    // 42: NETHERRACK
+    BlockDef {
+        id: BlockId::NETHERRACK,
+        key: "netherrack",
+        display_name: "Piedra infernal",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 0,
+        light_opacity: 15,
+        hardness: 0.4,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Wood,
+        tiles: FaceTiles::uniform(tiles::NETHERRACK),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 43: NETHER_BRICKS
+    BlockDef {
+        id: BlockId::NETHER_BRICKS,
+        key: "nether_bricks",
+        display_name: "Ladrillos infernales",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 0,
+        light_opacity: 15,
+        hardness: 2.0,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Wood,
+        tiles: FaceTiles::uniform(tiles::NETHER_BRICKS),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 44: SOUL_SAND
+    BlockDef {
+        id: BlockId::SOUL_SAND,
+        key: "soul_sand",
+        display_name: "Arena de almas",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 0,
+        light_opacity: 15,
+        hardness: 0.5,
+        preferred_tool: ToolKind::Shovel,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::uniform(tiles::SOUL_SAND),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 45: NETHER_PORTAL
+    BlockDef {
+        id: BlockId::NETHER_PORTAL,
+        key: "nether_portal",
+        display_name: "Portal del Inframundo",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Water,
+        is_solid: false,
+        is_opaque: false,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 11,
+        light_opacity: 0,
+        hardness: -1.0,
+        preferred_tool: ToolKind::None,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::uniform(tiles::NETHER_PORTAL),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 46: FIRE
+    BlockDef {
+        id: BlockId::FIRE,
+        key: "fire",
+        display_name: "Fuego",
+        shape: BlockShape::Cross,
+        render_pass: RenderPass::Cutout,
+        is_solid: false,
+        is_opaque: false,
+        is_replaceable: true,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 15,
+        light_opacity: 0,
+        hardness: 0.0,
+        preferred_tool: ToolKind::None,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::uniform(tiles::FIRE),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 47: END_STONE
+    BlockDef {
+        id: BlockId::END_STONE,
+        key: "end_stone",
+        display_name: "Piedra del Fin",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 0,
+        light_opacity: 15,
+        hardness: 3.0,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Wood,
+        tiles: FaceTiles::uniform(tiles::END_STONE),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 48: END_PORTAL_FRAME
+    BlockDef {
+        id: BlockId::END_PORTAL_FRAME,
+        key: "end_portal_frame",
+        display_name: "Marco del Portal del Fin",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 1,
+        light_opacity: 15,
+        hardness: -1.0,
+        preferred_tool: ToolKind::None,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::distinct(
+            tiles::END_PORTAL_FRAME_TOP,
+            tiles::END_STONE,
+            tiles::END_PORTAL_FRAME_SIDE,
+        ),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 49: END_PORTAL_FRAME_LIT
+    BlockDef {
+        id: BlockId::END_PORTAL_FRAME_LIT,
+        key: "end_portal_frame_lit",
+        display_name: "Marco del Fin activado",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 8,
+        light_opacity: 15,
+        hardness: -1.0,
+        preferred_tool: ToolKind::None,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::distinct(
+            tiles::END_PORTAL_FRAME_LIT_TOP,
+            tiles::END_STONE,
+            tiles::END_PORTAL_FRAME_SIDE,
+        ),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 50: END_PORTAL
+    BlockDef {
+        id: BlockId::END_PORTAL,
+        key: "end_portal",
+        display_name: "Portal del Fin",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Emissive,
+        is_solid: false,
+        is_opaque: false,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 15,
+        light_opacity: 0,
+        hardness: -1.0,
+        preferred_tool: ToolKind::None,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::uniform(tiles::END_PORTAL),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 51: DRAGON_EGG
+    BlockDef {
+        id: BlockId::DRAGON_EGG,
+        key: "dragon_egg",
+        display_name: "Huevo del Dragón",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 6,
+        light_opacity: 8,
+        hardness: 3.0,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Hand,
+        tiles: FaceTiles::uniform(tiles::DRAGON_EGG),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 52: MOSSY_STONE_BRICKS
+    BlockDef {
+        id: BlockId::MOSSY_STONE_BRICKS,
+        key: "mossy_stone_bricks",
+        display_name: "Ladrillos musgosos",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Opaque,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 0,
+        light_opacity: 15,
+        hardness: 1.5,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Wood,
+        tiles: FaceTiles::uniform(tiles::MOSSY_STONE_BRICKS),
+        tint_top: false,
+        tint_all: false,
+    },
+    // 53: MAGMA_BLOCK
+    BlockDef {
+        id: BlockId::MAGMA_BLOCK,
+        key: "magma_block",
+        display_name: "Bloque de magma",
+        shape: BlockShape::FullCube,
+        render_pass: RenderPass::Emissive,
+        is_solid: true,
+        is_opaque: true,
+        is_replaceable: false,
+        has_gravity: false,
+        is_fluid: false,
+        light_emission: 6,
+        light_opacity: 15,
+        hardness: 0.5,
+        preferred_tool: ToolKind::Pickaxe,
+        min_harvest_tier: ToolTier::Wood,
+        tiles: FaceTiles::uniform(tiles::MAGMA_BLOCK),
+        tint_top: false,
+        tint_all: false,
+    },
 ];
 
 /// Cantidad total de bloques registrados.
-pub const BLOCK_COUNT: usize = 42;
+pub const BLOCK_COUNT: usize = 54;

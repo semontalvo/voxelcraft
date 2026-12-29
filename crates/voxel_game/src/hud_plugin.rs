@@ -1,17 +1,20 @@
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
-use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::ui_widgets::Button as UiButton;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use voxel_core::furnace::{fuel_burn_ticks, smelt_output};
-use voxel_core::inventory::{ItemStack, RECIPES};
+use voxel_core::DimensionId;
+use voxel_core::item_atlas::{hud_icons, item_sprite_index};
 use voxel_core::{section_to_world_y, world_to_chunk, y_to_section};
 
 use crate::atlas_plugin::VoxelMaterials;
 use crate::atmosphere_plugin::WorldClock;
-use crate::simulation_plugin::save_world_now;
-use crate::state::{GameConfig, GameMode, GameSession, Player, UiMode};
+use crate::entities_plugin::{EndCrystalEntity, VoidDragonEntity};
+use crate::state::{AppScreen, GameConfig, GameMode, GameSession, Player, UiMode, WorldProgress};
 use crate::world_plugin::WorldResource;
+
+#[derive(Component)]
+struct HudRoot;
+
+#[derive(Component)]
+struct CrosshairPart;
 
 #[derive(Component)]
 struct MiningBarRoot;
@@ -20,10 +23,37 @@ struct MiningBarRoot;
 struct MiningBarFill;
 
 #[derive(Component)]
+struct BossBarRoot;
+
+#[derive(Component)]
+struct BossBarLabel;
+
+#[derive(Component)]
+struct BossBarFill;
+
+#[derive(Component)]
+struct DimensionBadge;
+
+#[derive(Component)]
+struct StatusBannerText;
+
+#[derive(Component)]
+struct HeartIcon(usize);
+
+#[derive(Component)]
+struct FoodIcon(usize);
+
+#[derive(Component)]
+struct BubbleRow;
+
+#[derive(Component)]
+struct BubbleIcon(usize);
+
+#[derive(Component)]
 struct HotbarSlotBorder(usize);
 
 #[derive(Component)]
-struct HotbarSlotSwatch(usize);
+struct HotbarSlotIcon(usize);
 
 #[derive(Component)]
 struct HotbarSlotCount(usize);
@@ -32,69 +62,7 @@ struct HotbarSlotCount(usize);
 struct SelectedItemLabel;
 
 #[derive(Component)]
-struct StatusBannerText;
-
-#[derive(Component)]
-struct HealthBarFill;
-
-#[derive(Component)]
-struct HungerBarFill;
-
-#[derive(Component)]
-struct BreathBarRoot;
-
-#[derive(Component)]
-struct BreathBarFill;
-
-#[derive(Component)]
 struct DebugHudText;
-
-#[derive(Component)]
-struct CraftingOverlayRoot;
-
-#[derive(Component)]
-struct CraftingHeaderText;
-
-#[derive(Component)]
-struct CraftingBagText;
-
-#[derive(Component)]
-struct CraftRecipeButton(usize);
-
-#[derive(Component)]
-struct FurnaceOverlayRoot;
-
-#[derive(Component)]
-struct FurnaceSlotsText;
-
-#[derive(Component)]
-struct FurnaceFireFill;
-
-#[derive(Component)]
-struct FurnaceCookFill;
-
-#[derive(Component)]
-struct FurnaceButton(FurnaceAction);
-
-#[derive(Copy, Clone, Debug)]
-enum FurnaceAction {
-    LoadInput,
-    LoadFuel,
-    TakeOutput,
-    EmptyAll,
-}
-
-#[derive(Component)]
-struct PauseOverlayRoot;
-
-#[derive(Component)]
-struct PauseButton(PauseAction);
-
-#[derive(Copy, Clone, Debug)]
-enum PauseAction {
-    Resume,
-    Save,
-}
 
 pub struct HudPlugin;
 
@@ -103,906 +71,627 @@ impl Plugin for HudPlugin {
         app.add_systems(Startup, setup_hud).add_systems(
             Update,
             (
-                update_hotbar_and_bars,
+                update_hud_visibility,
+                update_hotbar_and_icons,
+                update_boss_bar,
                 update_debug_hud,
-                update_overlays,
-                update_furnace_overlay,
             ),
         );
     }
 }
 
-fn setup_hud(mut commands: Commands) {
-    // 1. Mira central (crosshair)
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Percent(50.0),
-            top: Val::Percent(50.0),
-            width: Val::Px(14.0),
-            height: Val::Px(2.0),
-            margin: UiRect {
-                left: Val::Px(-7.0),
-                top: Val::Px(-1.0),
-                ..default()
-            },
-            ..default()
-        },
-        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
-    ));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Percent(50.0),
-            top: Val::Percent(50.0),
-            width: Val::Px(2.0),
-            height: Val::Px(14.0),
-            margin: UiRect {
-                left: Val::Px(-1.0),
-                top: Val::Px(-7.0),
-                ..default()
-            },
-            ..default()
-        },
-        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
-    ));
+fn setup_hud(mut commands: Commands, voxel_mats: Res<VoxelMaterials>) {
+    let atlas_img = voxel_mats.item_atlas_image.clone();
+    let atlas_layout = voxel_mats.item_atlas_layout.clone();
 
-    // 2. Barra de progreso de minado
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Percent(50.0),
-                top: Val::Percent(50.0),
-                width: Val::Px(76.0),
-                height: Val::Px(6.0),
-                margin: UiRect {
-                    left: Val::Px(-38.0),
-                    top: Val::Px(18.0),
-                    ..default()
-                },
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.05, 0.05, 0.78)),
-            MiningBarRoot,
+            Pickable::IGNORE,
+            HudRoot,
         ))
-        .with_children(|p| {
-            p.spawn((
+        .with_children(|hud| {
+            // 1. Mira central
+            hud.spawn((
                 Node {
-                    width: Val::Percent(0.0),
-                    height: Val::Percent(100.0),
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(50.0),
+                    width: Val::Px(14.0),
+                    height: Val::Px(2.0),
+                    margin: UiRect {
+                        left: Val::Px(-7.0),
+                        top: Val::Px(-1.0),
+                        ..default()
+                    },
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.95, 0.82, 0.25)),
-                MiningBarFill,
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.88)),
+                Pickable::IGNORE,
+                CrosshairPart,
             ));
-        });
-
-    // 3. Banner temporal de estado (arriba al centro)
-    commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(16.0),
-            ..default()
-        },
-        TextColor(Color::srgb(1.0, 0.96, 0.72)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(18.0),
-            left: Val::Percent(30.0),
-            ..default()
-        },
-        StatusBannerText,
-    ));
-
-    // 4. Panel F3 de depuración (arriba izquierda)
-    commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(13.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.65)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(10.0),
-            left: Val::Px(10.0),
-            padding: UiRect::all(Val::Px(8.0)),
-            display: Display::None,
-            ..default()
-        },
-        DebugHudText,
-    ));
-
-    // 5. Contenedor inferior: nombre de ítem, barras de vida/hambre/oxígeno y hotbar
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(14.0),
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(6.0),
-            ..default()
-        })
-        .with_children(|root| {
-            root.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
+            hud.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(50.0),
+                    width: Val::Px(2.0),
+                    height: Val::Px(14.0),
+                    margin: UiRect {
+                        left: Val::Px(-1.0),
+                        top: Val::Px(-7.0),
+                        ..default()
+                    },
                     ..default()
                 },
-                TextColor(Color::WHITE),
-                SelectedItemLabel,
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.88)),
+                Pickable::IGNORE,
+                CrosshairPart,
             ));
 
-            root.spawn((
+            // 2. Barra de minado
+            hud.spawn((
                 Node {
-                    width: Val::Px(220.0),
-                    height: Val::Px(7.0),
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(50.0),
+                    width: Val::Px(80.0),
+                    height: Val::Px(6.0),
+                    margin: UiRect {
+                        left: Val::Px(-40.0),
+                        top: Val::Px(18.0),
+                        ..default()
+                    },
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.05, 0.1, 0.2, 0.75)),
-                BreathBarRoot,
+                BackgroundColor(Color::srgba(0.05, 0.05, 0.05, 0.78)),
+                Pickable::IGNORE,
+                MiningBarRoot,
             ))
-            .with_children(|b| {
-                b.spawn((
+            .with_children(|p| {
+                p.spawn((
                     Node {
-                        width: Val::Percent(100.0),
+                        width: Val::Percent(0.0),
                         height: Val::Percent(100.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.32, 0.78, 1.0)),
-                    BreathBarFill,
+                    BackgroundColor(Color::srgb(0.95, 0.84, 0.28)),
+                    Pickable::IGNORE,
+                    MiningBarFill,
                 ));
             });
 
-            root.spawn(Node {
-                width: Val::Px(460.0),
-                justify_content: JustifyContent::SpaceBetween,
-                ..default()
-            })
-            .with_children(|bars| {
-                bars.spawn((
-                    Node {
-                        width: Val::Px(190.0),
-                        height: Val::Px(12.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::BLACK),
-                    BackgroundColor(Color::srgba(0.12, 0.04, 0.04, 0.85)),
-                ))
-                .with_children(|hp| {
-                    hp.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.86, 0.20, 0.20)),
-                        HealthBarFill,
-                    ));
-                });
-                bars.spawn((
-                    Node {
-                        width: Val::Px(190.0),
-                        height: Val::Px(12.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::BLACK),
-                    BackgroundColor(Color::srgba(0.14, 0.08, 0.04, 0.85)),
-                ))
-                .with_children(|hg| {
-                    hg.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.84, 0.56, 0.16)),
-                        HungerBarFill,
-                    ));
-                });
-            });
-
-            root.spawn((
+            // 3. Barra de Jefe (Dragón del Vacío) arriba al centro
+            hud.spawn((
                 Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(4.0),
-                    padding: UiRect::all(Val::Px(4.0)),
-                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.06, 0.07, 0.09, 0.78)),
-            ))
-            .with_children(|bar| {
-                for i in 0..9 {
-                    bar.spawn((
-                        Node {
-                            width: Val::Px(46.0),
-                            height: Val::Px(46.0),
-                            border: UiRect::all(Val::Px(2.0)),
-                            border_radius: BorderRadius::all(Val::Px(4.0)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BorderColor::all(Color::srgba(0.5, 0.5, 0.55, 0.5)),
-                        BackgroundColor(Color::srgba(0.16, 0.18, 0.22, 0.82)),
-                        HotbarSlotBorder(i),
-                    ))
-                    .with_children(|slot| {
-                        slot.spawn((
-                            Node {
-                                width: Val::Px(26.0),
-                                height: Val::Px(26.0),
-                                border_radius: BorderRadius::all(Val::Px(3.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::NONE),
-                            HotbarSlotSwatch(i),
-                        ));
-                        slot.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: FontSize::Px(11.0),
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                bottom: Val::Px(2.0),
-                                right: Val::Px(4.0),
-                                ..default()
-                            },
-                            HotbarSlotCount(i),
-                        ));
-                    });
-                }
-            });
-        });
-
-    // 6. Overlay de Inventario y Crafteo
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.62)),
-            CraftingOverlayRoot,
-        ))
-        .with_children(|bg| {
-            bg.spawn((
-                Node {
-                    width: Val::Px(680.0),
-                    max_height: Val::Percent(82.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::all(Val::Px(20.0)),
-                    row_gap: Val::Px(12.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgb(0.45, 0.52, 0.62)),
-                BackgroundColor(Color::srgba(0.11, 0.13, 0.17, 0.96)),
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("Inventario y Crafteo (2×2)"),
-                    TextFont {
-                        font_size: FontSize::Px(20.0),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    CraftingHeaderText,
-                ));
-
-                panel.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.84, 0.88, 0.94)),
-                    CraftingBagText,
-                ));
-
-                panel.spawn((
-                    Text::new("Recetas disponibles (clic para fabricar):"),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.95, 0.84, 0.42)),
-                ));
-
-                panel
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        flex_wrap: FlexWrap::Wrap,
-                        column_gap: Val::Px(8.0),
-                        row_gap: Val::Px(8.0),
-                        ..default()
-                    })
-                    .with_children(|grid| {
-                        for (idx, recipe) in RECIPES.iter().enumerate() {
-                            grid.spawn((
-                                UiButton,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
-                                    border_radius: BorderRadius::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BorderColor::all(Color::srgb(0.35, 0.42, 0.5)),
-                                BackgroundColor(Color::srgb(0.18, 0.22, 0.28)),
-                                CraftRecipeButton(idx),
-                            ))
-                            .observe(on_craft_button_click)
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(recipe.name),
-                                    TextFont {
-                                        font_size: FontSize::Px(12.0),
-                                        ..default()
-                                    },
-                                    TextColor(Color::WHITE),
-                                ));
-                            });
-                        }
-                    });
-
-                panel.spawn((
-                    Text::new("Pulsa E o ESC para volver al juego"),
-                    TextFont {
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.68, 0.72, 0.80)),
-                ));
-            });
-        });
-
-    // 7. Overlay de Horno (clic derecho sobre Horno)
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.62)),
-            FurnaceOverlayRoot,
-        ))
-        .with_children(|bg| {
-            bg.spawn((
-                Node {
-                    width: Val::Px(480.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::all(Val::Px(22.0)),
-                    row_gap: Val::Px(12.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgb(0.84, 0.52, 0.24)),
-                BackgroundColor(Color::srgba(0.12, 0.11, 0.11, 0.96)),
-            ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("Horno de fundición"),
-                    TextFont {
-                        font_size: FontSize::Px(20.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(1.0, 0.84, 0.45)),
-                ));
-
-                panel.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    FurnaceSlotsText,
-                ));
-
-                // Barra de fuego
-                panel.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(10.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::BLACK),
-                    BackgroundColor(Color::srgb(0.18, 0.12, 0.10)),
-                ))
-                .with_children(|f| {
-                    f.spawn((
-                        Node {
-                            width: Val::Percent(0.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.98, 0.48, 0.12)),
-                        FurnaceFireFill,
-                    ));
-                });
-
-                // Barra de progreso de fundición
-                panel.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(12.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::BLACK),
-                    BackgroundColor(Color::srgb(0.14, 0.16, 0.18)),
-                ))
-                .with_children(|c| {
-                    c.spawn((
-                        Node {
-                            width: Val::Percent(0.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.95, 0.84, 0.28)),
-                        FurnaceCookFill,
-                    ));
-                });
-
-                panel
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        flex_wrap: FlexWrap::Wrap,
-                        column_gap: Val::Px(8.0),
-                        row_gap: Val::Px(8.0),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for (label, action) in [
-                            ("Cargar mineral/comida", FurnaceAction::LoadInput),
-                            ("Cargar combustible", FurnaceAction::LoadFuel),
-                            ("Recoger resultado", FurnaceAction::TakeOutput),
-                            ("Vaciar horno", FurnaceAction::EmptyAll),
-                        ] {
-                            row.spawn((
-                                UiButton,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
-                                    border_radius: BorderRadius::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BorderColor::all(Color::srgb(0.65, 0.48, 0.30)),
-                                BackgroundColor(Color::srgb(0.26, 0.20, 0.16)),
-                                FurnaceButton(action),
-                            ))
-                            .observe(on_furnace_button_click)
-                            .with_children(|b| {
-                                b.spawn((
-                                    Text::new(label),
-                                    TextFont {
-                                        font_size: FontSize::Px(13.0),
-                                        ..default()
-                                    },
-                                    TextColor(Color::WHITE),
-                                ));
-                            });
-                        }
-                    });
-
-                panel.spawn((
-                    Text::new("Pulsa E o ESC para cerrar (sigue fundiendo en segundo plano)"),
-                    TextFont {
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.70, 0.72, 0.76)),
-                ));
-            });
-        });
-
-    // 8. Overlay de Pausa (ESC)
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
-            PauseOverlayRoot,
-        ))
-        .with_children(|bg| {
-            bg.spawn((
-                Node {
-                    width: Val::Px(440.0),
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(12.0),
+                    width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    padding: UiRect::all(Val::Px(24.0)),
-                    row_gap: Val::Px(12.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    row_gap: Val::Px(4.0),
+                    display: Display::None,
                     ..default()
                 },
-                BorderColor::all(Color::srgb(0.45, 0.52, 0.62)),
-                BackgroundColor(Color::srgba(0.10, 0.12, 0.16, 0.96)),
+                Pickable::IGNORE,
+                BossBarRoot,
             ))
-            .with_children(|panel| {
-                panel.spawn((
-                    Text::new("VOXELCRAFT v0.2.0 — PAUSA"),
+            .with_children(|b| {
+                b.spawn((
+                    Text::new("Dragón del Vacío"),
                     TextFont {
-                        font_size: FontSize::Px(22.0),
+                        font_size: FontSize::Px(15.0),
                         ..default()
                     },
-                    TextColor(Color::WHITE),
+                    TextColor(Color::srgb(0.94, 0.64, 1.0)),
+                    Pickable::IGNORE,
+                    BossBarLabel,
+                ));
+                b.spawn((
+                    Node {
+                        width: Val::Px(420.0),
+                        height: Val::Px(12.0),
+                        border: UiRect::all(Val::Px(2.0)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb(0.18, 0.06, 0.24)),
+                    BackgroundColor(Color::srgba(0.10, 0.04, 0.14, 0.88)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.76, 0.20, 0.94)),
+                        Pickable::IGNORE,
+                        BossBarFill,
+                    ));
+                });
+            });
+
+            // 4. Etiqueta de dimensión (arriba derecha)
+            hud.spawn((
+                Text::new("Mundo Principal"),
+                TextFont {
+                    font_size: FontSize::Px(13.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.96, 1.0)),
+                BackgroundColor(Color::srgba(0.05, 0.07, 0.11, 0.60)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(10.0),
+                    right: Val::Px(12.0),
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                DimensionBadge,
+            ));
+
+            // 5. Banner temporal de estado (arriba al centro bajo barra de jefe)
+            hud.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(54.0),
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|wrap| {
+                wrap.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(16.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(1.0, 0.96, 0.68)),
+                    Pickable::IGNORE,
+                    StatusBannerText,
+                ));
+            });
+
+            // 6. Panel F3 de depuración (arriba izquierda)
+            hud.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(13.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.68)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(10.0),
+                    left: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(8.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                DebugHudText,
+            ));
+
+            // 7. Contenedor inferior: nombre de ítem, burbujas, corazones/muslos y hotbar 32×32
+            hud.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: Val::Px(12.0),
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(5.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|root| {
+                root.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(1.0, 0.98, 0.88)),
+                    Pickable::IGNORE,
+                    SelectedItemLabel,
                 ));
 
-                for (label, action) in [
-                    ("Reanudar", PauseAction::Resume),
-                    ("Guardar mundo (F6)", PauseAction::Save),
-                ] {
-                    panel
-                        .spawn((
-                            UiButton,
+                // Burbujas de oxígeno (solo bajo el agua)
+                root.spawn((
+                    Node {
+                        width: Val::Px(460.0),
+                        justify_content: JustifyContent::FlexEnd,
+                        column_gap: Val::Px(2.0),
+                        display: Display::None,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    BubbleRow,
+                ))
+                .with_children(|row| {
+                    for i in 0..10 {
+                        row.spawn((
+                            ImageNode::from_atlas_image(
+                                atlas_img.clone(),
+                                TextureAtlas {
+                                    layout: atlas_layout.clone(),
+                                    index: hud_icons::BUBBLE_FULL,
+                                },
+                            ),
                             Node {
-                                width: Val::Px(240.0),
-                                padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
-                                justify_content: JustifyContent::Center,
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                width: Val::Px(18.0),
+                                height: Val::Px(18.0),
                                 ..default()
                             },
-                            BorderColor::all(Color::srgb(0.55, 0.65, 0.78)),
-                            BackgroundColor(Color::srgb(0.20, 0.28, 0.38)),
-                            PauseButton(action),
+                            Pickable::IGNORE,
+                            BubbleIcon(i),
+                        ));
+                    }
+                });
+
+                // Fila de 10 corazones (izquierda) + 10 muslos de hambre (derecha)
+                root.spawn((
+                    Node {
+                        width: Val::Px(460.0),
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|bars| {
+                    bars.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(1.0),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|hp| {
+                        for i in 0..10 {
+                            hp.spawn((
+                                ImageNode::from_atlas_image(
+                                    atlas_img.clone(),
+                                    TextureAtlas {
+                                        layout: atlas_layout.clone(),
+                                        index: hud_icons::HEART_FULL,
+                                    },
+                                ),
+                                Node {
+                                    width: Val::Px(19.0),
+                                    height: Val::Px(19.0),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                HeartIcon(i),
+                            ));
+                        }
+                    });
+                    bars.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(1.0),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|fd| {
+                        for i in 0..10 {
+                            fd.spawn((
+                                ImageNode::from_atlas_image(
+                                    atlas_img.clone(),
+                                    TextureAtlas {
+                                        layout: atlas_layout.clone(),
+                                        index: hud_icons::FOOD_FULL,
+                                    },
+                                ),
+                                Node {
+                                    width: Val::Px(19.0),
+                                    height: Val::Px(19.0),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                FoodIcon(i),
+                            ));
+                        }
+                    });
+                });
+
+                // Hotbar de 9 slots con íconos reales 32×32
+                root.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(3.0),
+                        padding: UiRect::all(Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb(0.24, 0.25, 0.28)),
+                    BackgroundColor(Color::srgba(0.10, 0.11, 0.13, 0.85)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|bar| {
+                    for i in 0..9 {
+                        bar.spawn((
+                            Node {
+                                width: Val::Px(48.0),
+                                height: Val::Px(48.0),
+                                border: UiRect::all(Val::Px(2.0)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BorderColor::all(Color::srgb(0.36, 0.38, 0.42)),
+                            BackgroundColor(Color::srgba(0.22, 0.23, 0.26, 0.88)),
+                            Pickable::IGNORE,
+                            HotbarSlotBorder(i),
                         ))
-                        .observe(on_pause_button_click)
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(label),
+                        .with_children(|slot| {
+                            slot.spawn((
+                                ImageNode::from_atlas_image(
+                                    atlas_img.clone(),
+                                    TextureAtlas {
+                                        layout: atlas_layout.clone(),
+                                        index: 1,
+                                    },
+                                ),
+                                Node {
+                                    width: Val::Px(34.0),
+                                    height: Val::Px(34.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                HotbarSlotIcon(i),
+                            ));
+                            slot.spawn((
+                                Text::new(""),
                                 TextFont {
-                                    font_size: FontSize::Px(15.0),
+                                    font_size: FontSize::Px(12.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    bottom: Val::Px(1.0),
+                                    right: Val::Px(4.0),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                HotbarSlotCount(i),
                             ));
                         });
-                }
-
-                panel.spawn((
-                    Text::new(
-                        "WASD: Mover  |  Espacio: Saltar/Nadar  |  Shift: Agacharse\n\
-                         Ctrl: Correr  |  Clic Izq: Minar / Atacar  |  Clic Der: Usar/Colocar\n\
-                         1-9/Rueda: Hotbar  |  Q: Soltar ítem  |  E: Inventario\n\
-                         G: Creativo  |  F: Volar  |  F3: Debug  |  F5: Texturas\n\
-                         F6: Guardar  |  F7: Zombi (Shift+F7: Vaca)  |  T: Ciclo  |  [ / ]: RD",
-                    ),
-                    TextFont {
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.76, 0.80, 0.88)),
-                ));
+                    }
+                });
             });
         });
 }
 
-fn on_craft_button_click(
-    click: On<PointerClick>,
-    btns: Query<&CraftRecipeButton>,
-    mut session: ResMut<GameSession>,
-    mut player_q: Query<&mut Player>,
-) {
-    if !matches!(session.ui_mode, UiMode::Inventory | UiMode::CraftingTable) {
-        return;
-    }
-    let Ok(btn) = btns.get(click.entity) else {
-        return;
-    };
-    let has_table = session.ui_mode == UiMode::CraftingTable;
-    let Ok(mut player) = player_q.single_mut() else {
-        return;
-    };
-
-    let recipe = &RECIPES[btn.0];
-    if player
-        .inventory
-        .craft_recipe_from_inventory(recipe, has_table)
-    {
-        session.notify(format!("Fabricado: {}", recipe.name));
-    } else if recipe.requires_3x3 && !has_table {
-        session.notify("Necesitas usar una Mesa de trabajo (clic derecho)");
-    } else {
-        session.notify("Materiales insuficientes");
-    }
-}
-
-fn on_furnace_button_click(
-    click: On<PointerClick>,
-    btns: Query<&FurnaceButton>,
-    mut session: ResMut<GameSession>,
-    mut world: ResMut<WorldResource>,
-    mut player_q: Query<&mut Player>,
-) {
-    let UiMode::Furnace(pos) = session.ui_mode else {
-        return;
-    };
-    let Ok(btn) = btns.get(click.entity) else {
-        return;
-    };
-    let Ok(mut player) = player_q.single_mut() else {
-        return;
-    };
-    let fstate = world.furnaces.entry(pos).or_default();
-
-    match btn.0 {
-        FurnaceAction::LoadInput => {
-            let candidate = player
-                .inventory
-                .slots
-                .iter()
-                .flatten()
-                .find(|s| smelt_output(s.item).is_some())
-                .copied();
-            if let Some(stack) = candidate {
-                if let Some(cur) = &mut fstate.input {
-                    if cur.item == stack.item && cur.count < stack.item.def().max_stack {
-                        let space = stack.item.def().max_stack - cur.count;
-                        let move_n = space.min(stack.count);
-                        cur.count += move_n;
-                        player.inventory.remove_item(stack.item, move_n);
-                        session.notify(format!("Añadido {}×{move_n}", stack.item.def().name));
-                    } else {
-                        session.notify("La entrada ya contiene otro material");
-                    }
-                } else {
-                    fstate.input = Some(ItemStack::new(stack.item, stack.count));
-                    player.inventory.remove_item(stack.item, stack.count);
-                    session.notify(format!("Cargado {}×{}", stack.item.def().name, stack.count));
-                }
-            } else {
-                session.notify("No tienes minerales, arena, troncos ni carne cruda");
-            }
-        }
-        FurnaceAction::LoadFuel => {
-            let candidate = player
-                .inventory
-                .slots
-                .iter()
-                .flatten()
-                .find(|s| fuel_burn_ticks(s.item).is_some())
-                .copied();
-            if let Some(stack) = candidate {
-                if let Some(cur) = &mut fstate.fuel {
-                    if cur.item == stack.item && cur.count < stack.item.def().max_stack {
-                        let space = stack.item.def().max_stack - cur.count;
-                        let move_n = space.min(stack.count);
-                        cur.count += move_n;
-                        player.inventory.remove_item(stack.item, move_n);
-                        session.notify(format!("Combustible añadido: {}×{move_n}", stack.item.def().name));
-                    } else {
-                        session.notify("El espacio de combustible está ocupado");
-                    }
-                } else {
-                    fstate.fuel = Some(ItemStack::new(stack.item, stack.count));
-                    player.inventory.remove_item(stack.item, stack.count);
-                    session.notify(format!("Combustible cargado: {}", stack.item.def().name));
-                }
-            } else {
-                session.notify("Necesitas carbón, tablones, palos o cubo de lava");
-            }
-        }
-        FurnaceAction::TakeOutput => {
-            if let Some(out) = fstate.output.take() {
-                let left = player.inventory.add_item(out.item, out.count);
-                if left > 0 {
-                    fstate.output = Some(ItemStack::new(out.item, left));
-                }
-                session.notify(format!("Recogido {}×{}", out.item.def().name, out.count - left));
-            }
-        }
-        FurnaceAction::EmptyAll => {
-            for stack in fstate.drain_all() {
-                player.inventory.add_item(stack.item, stack.count);
-            }
-            session.notify("Horno vaciado");
-        }
-    }
-}
-
-fn on_pause_button_click(
-    click: On<PointerClick>,
-    btns: Query<&PauseButton>,
-    mut session: ResMut<GameSession>,
-    config: Res<GameConfig>,
-    mut world: ResMut<WorldResource>,
-    clock: Res<WorldClock>,
-    player_q: Query<&Player>,
-    mut cursor_q: Query<&mut CursorOptions, With<PrimaryWindow>>,
-) {
-    if session.ui_mode != UiMode::Paused {
-        return;
-    }
-    let Ok(btn) = btns.get(click.entity) else {
-        return;
-    };
-    match btn.0 {
-        PauseAction::Resume => {
-            session.ui_mode = UiMode::Playing;
-            session.cursor_locked = true;
-            if let Ok(mut c) = cursor_q.single_mut() {
-                c.visible = false;
-                c.grab_mode = CursorGrabMode::Locked;
-            }
-        }
-        PauseAction::Save => {
-            if let Ok(player) = player_q.single() {
-                let count = save_world_now(&config, &mut world, player, &clock, &session);
-                session.notify(format!("Mundo guardado ({count} chunks)"));
-            }
-        }
-    }
-}
-
-fn update_hotbar_and_bars(
+fn update_hud_visibility(
     session: Res<GameSession>,
+    mut root_q: Query<&mut Node, With<HudRoot>>,
+    mut cross_q: Query<&mut Node, (With<CrosshairPart>, Without<HudRoot>)>,
+) {
+    let show_hud = session.screen == AppScreen::Playing;
+    if let Ok(mut n) = root_q.single_mut() {
+        n.display = if show_hud { Display::Flex } else { Display::None };
+    }
+    let show_cross = show_hud && session.ui_mode == UiMode::Playing;
+    for mut n in &mut cross_q {
+        n.display = if show_cross { Display::Flex } else { Display::None };
+    }
+}
+
+fn update_hotbar_and_icons(
+    session: Res<GameSession>,
+    progress: Res<WorldProgress>,
     player_q: Query<&Player>,
-    mut slot_borders: Query<(&HotbarSlotBorder, &mut BorderColor)>,
-    mut slot_swatches: Query<(&HotbarSlotSwatch, &mut BackgroundColor)>,
-    mut slot_counts: Query<(&HotbarSlotCount, &mut Text)>,
-    mut selected_label: Query<
+    mut mining_root_q: Query<&mut Node, With<MiningBarRoot>>,
+    mut mining_fill_q: Query<&mut Node, (With<MiningBarFill>, Without<MiningBarRoot>)>,
+    mut dim_q: Query<&mut Text, With<DimensionBadge>>,
+    mut banner_q: Query<&mut Text, (With<StatusBannerText>, Without<DimensionBadge>)>,
+    mut sel_label_q: Query<
         &mut Text,
         (
             With<SelectedItemLabel>,
-            Without<HotbarSlotCount>,
+            Without<DimensionBadge>,
             Without<StatusBannerText>,
         ),
     >,
-    mut banner_text: Query<
-        &mut Text,
+    mut hearts_q: Query<(&HeartIcon, &mut ImageNode)>,
+    mut foods_q: Query<(&FoodIcon, &mut ImageNode), Without<HeartIcon>>,
+    mut bubble_row_q: Query<
+        &mut Node,
+        (With<BubbleRow>, Without<MiningBarRoot>, Without<MiningBarFill>),
+    >,
+    mut bubbles_q: Query<(&BubbleIcon, &mut ImageNode), (Without<HeartIcon>, Without<FoodIcon>)>,
+    mut slot_border_q: Query<(&HotbarSlotBorder, &mut BorderColor)>,
+    mut slot_icon_q: Query<
+        (&HotbarSlotIcon, &mut ImageNode, &mut Node),
         (
-            With<StatusBannerText>,
-            Without<HotbarSlotCount>,
+            Without<HeartIcon>,
+            Without<FoodIcon>,
+            Without<BubbleIcon>,
+            Without<MiningBarRoot>,
+            Without<MiningBarFill>,
+            Without<BubbleRow>,
+        ),
+    >,
+    mut slot_count_q: Query<
+        (&HotbarSlotCount, &mut Text),
+        (
+            Without<DimensionBadge>,
+            Without<StatusBannerText>,
             Without<SelectedItemLabel>,
         ),
     >,
-    mut mining_root: Query<&mut Node, With<MiningBarRoot>>,
-    mut mining_fill: Query<&mut Node, (With<MiningBarFill>, Without<MiningBarRoot>)>,
-    mut hp_fill: Query<
-        &mut Node,
-        (With<HealthBarFill>, Without<MiningBarRoot>, Without<MiningBarFill>),
-    >,
-    mut hg_fill: Query<
-        &mut Node,
-        (
-            With<HungerBarFill>,
-            Without<MiningBarRoot>,
-            Without<MiningBarFill>,
-            Without<HealthBarFill>,
-        ),
-    >,
-    mut breath_root: Query<
-        &mut Node,
-        (
-            With<BreathBarRoot>,
-            Without<MiningBarRoot>,
-            Without<MiningBarFill>,
-            Without<HealthBarFill>,
-            Without<HungerBarFill>,
-        ),
-    >,
-    mut breath_fill: Query<
-        &mut Node,
-        (
-            With<BreathBarFill>,
-            Without<MiningBarRoot>,
-            Without<MiningBarFill>,
-            Without<HealthBarFill>,
-            Without<HungerBarFill>,
-            Without<BreathBarRoot>,
-        ),
-    >,
 ) {
+    if session.screen != AppScreen::Playing {
+        return;
+    }
     let Ok(player) = player_q.single() else {
         return;
     };
 
-    for (idx, mut bc) in &mut slot_borders {
-        *bc = if idx.0 == player.inventory.selected_hotbar {
-            BorderColor::all(Color::srgb(1.0, 0.92, 0.45))
-        } else {
-            BorderColor::all(Color::srgba(0.5, 0.5, 0.55, 0.45))
-        };
-    }
-
-    for (idx, mut bg) in &mut slot_swatches {
-        if let Some(stack) = player.inventory.slots.get(idx.0).copied().flatten() {
-            let [r, g, b, a] = stack.item.def().preview_color;
-            bg.0 = Color::srgba_u8(r, g, b, a);
-        } else {
-            bg.0 = Color::NONE;
-        }
-    }
-
-    for (idx, mut txt) in &mut slot_counts {
-        if let Some(stack) = player.inventory.slots.get(idx.0).copied().flatten() {
-            txt.0 = if stack.count > 1 {
-                stack.count.to_string()
+    if let Ok(mut t) = dim_q.single_mut() {
+        t.0 = format!(
+            "{}  |  {}",
+            progress.dimension.name(),
+            if session.game_mode == GameMode::Creative {
+                "Creativo"
             } else {
-                String::new()
-            };
-        } else {
-            txt.0.clear();
-        }
+                "Supervivencia"
+            }
+        );
     }
 
-    if let Ok(mut label) = selected_label.single_mut() {
-        label.0 = player
-            .inventory
-            .selected_stack()
-            .map(|s| {
-                if let Some(dur) = s.durability {
-                    format!("{} ({dur})", s.item.def().name)
-                } else {
-                    s.item.def().name.to_string()
-                }
-            })
-            .unwrap_or_default();
-    }
-
-    if let Ok(mut banner) = banner_text.single_mut() {
-        banner.0 = session
+    if let Ok(mut t) = banner_q.single_mut() {
+        t.0 = session
             .status_banner
             .as_ref()
             .map(|(m, _)| m.clone())
             .unwrap_or_default();
     }
 
-    if let (Ok(mut root), Ok(mut fill)) = (mining_root.single_mut(), mining_fill.single_mut()) {
-        if player.breaking_block.is_some() && player.break_progress > 0.01 {
-            root.display = Display::Flex;
-            fill.width = Val::Percent((player.break_progress * 100.0).clamp(0.0, 100.0));
+    if let Ok(mut node) = mining_root_q.single_mut() {
+        node.display = if player.break_progress > 0.01 {
+            Display::Flex
         } else {
-            root.display = Display::None;
+            Display::None
+        };
+    }
+    if let Ok(mut fill) = mining_fill_q.single_mut() {
+        fill.width = Val::Percent((player.break_progress * 100.0).clamp(0.0, 100.0));
+    }
+
+    // 10 corazones
+    for (h, mut img) in &mut hearts_q {
+        let th = (h.0 as f32) * 2.0;
+        let idx = if player.health >= th + 2.0 {
+            hud_icons::HEART_FULL
+        } else if player.health >= th + 1.0 {
+            hud_icons::HEART_HALF
+        } else {
+            hud_icons::HEART_EMPTY
+        };
+        if let Some(atlas) = &mut img.texture_atlas {
+            atlas.index = idx;
+        }
+    }
+    // 10 muslos
+    for (f, mut img) in &mut foods_q {
+        let th = (9 - f.0) as f32 * 2.0;
+        let idx = if player.hunger >= th + 2.0 {
+            hud_icons::FOOD_FULL
+        } else if player.hunger >= th + 1.0 {
+            hud_icons::FOOD_HALF
+        } else {
+            hud_icons::FOOD_EMPTY
+        };
+        if let Some(atlas) = &mut img.texture_atlas {
+            atlas.index = idx;
+        }
+    }
+    // 10 burbujas
+    if let Ok(mut n) = bubble_row_q.single_mut() {
+        n.display = if player.body.eye_in_water {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for (b, mut img) in &mut bubbles_q {
+        let idx = if player.air >= (9 - b.0) as f32 + 0.5 {
+            hud_icons::BUBBLE_FULL
+        } else {
+            hud_icons::BUBBLE_POP
+        };
+        if let Some(atlas) = &mut img.texture_atlas {
+            atlas.index = idx;
         }
     }
 
-    if let Ok(mut hp) = hp_fill.single_mut() {
-        hp.width = Val::Percent((player.health / 20.0 * 100.0).clamp(0.0, 100.0));
-    }
-    if let Ok(mut hg) = hg_fill.single_mut() {
-        hg.width = Val::Percent((player.hunger / 20.0 * 100.0).clamp(0.0, 100.0));
-    }
-    if let (Ok(mut br), Ok(mut bf)) = (breath_root.single_mut(), breath_fill.single_mut()) {
-        if player.body.eye_in_water {
-            br.display = Display::Flex;
-            bf.width = Val::Percent((player.air / 10.0 * 100.0).clamp(0.0, 100.0));
+    // Hotbar
+    for (b, mut border) in &mut slot_border_q {
+        *border = if b.0 == player.inventory.selected_hotbar {
+            BorderColor::all(Color::srgb(0.98, 0.90, 0.42))
         } else {
-            br.display = Display::None;
+            BorderColor::all(Color::srgb(0.36, 0.38, 0.42))
+        };
+    }
+    for (s, mut img, mut node) in &mut slot_icon_q {
+        if let Some(stack) = player.inventory.slots[s.0] {
+            node.display = Display::Flex;
+            if let Some(atlas) = &mut img.texture_atlas {
+                atlas.index = item_sprite_index(stack.item);
+            }
+        } else {
+            node.display = Display::None;
+        }
+    }
+    for (c, mut text) in &mut slot_count_q {
+        text.0 = match player.inventory.slots[c.0] {
+            Some(st) if st.count > 1 => st.count.to_string(),
+            _ => String::new(),
+        };
+    }
+    if let Ok(mut label) = sel_label_q.single_mut() {
+        label.0 = player
+            .inventory
+            .selected_stack()
+            .map(|st| match st.durability {
+                Some(d) => format!("{} ({d})", st.item.def().name),
+                None => st.item.def().name.to_string(),
+            })
+            .unwrap_or_default();
+    }
+}
+
+fn update_boss_bar(
+    session: Res<GameSession>,
+    progress: Res<WorldProgress>,
+    dragons_q: Query<&VoidDragonEntity>,
+    crystals_q: Query<&EndCrystalEntity>,
+    mut root_q: Query<&mut Node, With<BossBarRoot>>,
+    mut fill_q: Query<&mut Node, (With<BossBarFill>, Without<BossBarRoot>)>,
+    mut label_q: Query<&mut Text, With<BossBarLabel>>,
+) {
+    let show = session.screen == AppScreen::Playing
+        && progress.dimension == DimensionId::End
+        && !progress.dragon_defeated;
+    if let Ok(mut n) = root_q.single_mut() {
+        n.display = if show { Display::Flex } else { Display::None };
+    }
+    if !show {
+        return;
+    }
+    if let Ok(dragon) = dragons_q.single() {
+        let pct = (dragon.0.health / dragon.0.max_health * 100.0).clamp(0.0, 100.0);
+        if let Ok(mut f) = fill_q.single_mut() {
+            f.width = Val::Percent(pct);
+        }
+        let alive_c = crystals_q.iter().filter(|c| c.sim.alive).count();
+        if let Ok(mut t) = label_q.single_mut() {
+            t.0 = format!(
+                "Dragón del Vacío — {:.0}/{:.0} HP  |  Cristales: {alive_c}",
+                dragon.0.health, dragon.0.max_health
+            );
         }
     }
 }
@@ -1012,174 +701,60 @@ fn update_debug_hud(
     session: Res<GameSession>,
     config: Res<GameConfig>,
     clock: Res<WorldClock>,
+    progress: Res<WorldProgress>,
     world: Res<WorldResource>,
-    mats: Res<VoxelMaterials>,
+    voxel_mats: Res<VoxelMaterials>,
     player_q: Query<&Player>,
     mut text_q: Query<(&mut Text, &mut Node), With<DebugHudText>>,
 ) {
-    let Ok((mut txt, mut node)) = text_q.single_mut() else {
+    let Ok((mut text, mut node)) = text_q.single_mut() else {
         return;
     };
-    if !session.show_debug {
+    if session.screen != AppScreen::Playing || !session.show_debug {
         node.display = Display::None;
         return;
     }
     node.display = Display::Flex;
-
     let Ok(player) = player_q.single() else {
         return;
     };
+
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
         .unwrap_or(0.0);
-    let ms = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
+    let [px, py, pz] = player.body.pos;
+    let wx = px.floor() as i32;
+    let wy = py.floor() as i32;
+    let wz = pz.floor() as i32;
+    let (cx, cz) = world_to_chunk(wx, wz);
+    let (sky_l, blk_l) = world.data.get_light(wx, wy, wz);
+    let biome = world
+        .data
+        .get_chunk(cx, cz)
+        .map(|c| c.get_biome(wx.rem_euclid(16) as usize, wz.rem_euclid(16) as usize).name())
+        .unwrap_or("—");
+    let section_y = y_to_section(wy).map(|(sy, _)| section_to_world_y(sy, 0)).unwrap_or(0);
+    let sh = progress.stronghold_pos;
 
-    let bx = player.body.pos[0].floor() as i32;
-    let by = player.body.pos[1].floor() as i32;
-    let bz = player.body.pos[2].floor() as i32;
-    let (cx, cz) = world_to_chunk(bx, bz);
-    let sy = y_to_section(by).map(|(s, _)| s).unwrap_or(0);
-    let biome = world.data.get_biome(bx, bz);
-    let (sky, blk) = world.data.get_light(bx, by + 1, bz);
-
-    let mode = match session.game_mode {
-        GameMode::Survival => "Supervivencia",
-        GameMode::Creative => "Creativo",
-    };
-
-    txt.0 = format!(
-        "VoxelCraft v0.2.0 (Greedy Meshing + Bevy 0.20.1)\n\
-         FPS: {fps:.1} ({ms:.2} ms)\n\
-         XYZ: {:.2} / {:.2} / {:.2}\n\
-         Chunk: ({cx}, {cz})  Subchunk: {sy} (Y={})\n\
-         Bioma: {}  Luz: sky={sky} / blk={blk}\n\
-         Chunks: {}  Mallas: {}  Hornos: {}  Cola sim: {}\n\
-         Modo: {mode}  Día {} ({})  RD: {}\n\
-         Pack externo: {} overrides",
-        player.body.pos[0],
-        player.body.pos[1],
-        player.body.pos[2],
-        section_to_world_y(sy, 0),
-        biome.name(),
+    text.0 = format!(
+        "VoxelCraft v1.0.0 — Rust + Bevy\n\
+         FPS: {fps:.1} | Chunks: {} | Mallas: {} | Dist: {}\n\
+         Dim: {} | Cámara: {}\n\
+         XYZ: {px:.1} / {py:.1} / {pz:.1} | Chunk: ({cx}, {cz}) | SecY: {section_y}\n\
+         Bioma: {biome} | Luz cielo/bloque: {sky_l}/{blk_l}\n\
+         Santuario: ({}, {}, {}) | Día {} ({})\n\
+         Atlas 32×32: {} ext | F5 cámara | F9 texturas | F11 pantalla completa",
         world.data.chunks.len(),
         world.active_meshes,
-        world.furnaces.len(),
-        world.pending_updates.len(),
+        config.render_distance,
+        progress.dimension.name(),
+        session.perspective.name(),
+        sh[0],
+        sh[1],
+        sh[2],
         clock.day(),
         clock.clock_label(),
-        config.render_distance,
-        mats.overrides_loaded,
+        voxel_mats.overrides_loaded,
     );
-}
-
-fn update_overlays(
-    session: Res<GameSession>,
-    player_q: Query<&Player>,
-    mut craft_root: Query<&mut Node, With<CraftingOverlayRoot>>,
-    mut pause_root: Query<&mut Node, (With<PauseOverlayRoot>, Without<CraftingOverlayRoot>)>,
-    mut craft_header: Query<&mut Text, With<CraftingHeaderText>>,
-    mut craft_bag: Query<&mut Text, (With<CraftingBagText>, Without<CraftingHeaderText>)>,
-    mut recipe_btns: Query<(&CraftRecipeButton, &mut BackgroundColor, &mut BorderColor)>,
-) {
-    let in_craft = matches!(session.ui_mode, UiMode::Inventory | UiMode::CraftingTable);
-    let has_table = session.ui_mode == UiMode::CraftingTable;
-
-    if let Ok(mut node) = craft_root.single_mut() {
-        node.display = if in_craft { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut node) = pause_root.single_mut() {
-        node.display = if session.ui_mode == UiMode::Paused {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-
-    if !in_craft {
-        return;
-    }
-    let Ok(player) = player_q.single() else {
-        return;
-    };
-
-    if let Ok(mut hdr) = craft_header.single_mut() {
-        hdr.0 = if has_table {
-            "Mesa de trabajo (3×3) e Inventario".into()
-        } else {
-            "Inventario y Crafteo (2×2)".into()
-        };
-    }
-
-    if let Ok(mut bag) = craft_bag.single_mut() {
-        let mut items = Vec::new();
-        for stack in player.inventory.slots.iter().flatten() {
-            items.push(format!("{}×{}", stack.item.def().name, stack.count));
-        }
-        bag.0 = format!("Mochila: {}", items.join("  •  "));
-    }
-
-    for (btn, mut bg, mut bc) in &mut recipe_btns {
-        let recipe = &RECIPES[btn.0];
-        let available = player.inventory.can_craft_recipe(recipe, has_table);
-        if available {
-            bg.0 = Color::srgb(0.20, 0.42, 0.24);
-            *bc = BorderColor::all(Color::srgb(0.55, 0.90, 0.58));
-        } else {
-            bg.0 = Color::srgb(0.16, 0.17, 0.20);
-            *bc = BorderColor::all(Color::srgb(0.32, 0.34, 0.38));
-        }
-    }
-}
-
-fn update_furnace_overlay(
-    session: Res<GameSession>,
-    world: Res<WorldResource>,
-    mut root_q: Query<&mut Node, With<FurnaceOverlayRoot>>,
-    mut text_q: Query<&mut Text, With<FurnaceSlotsText>>,
-    mut fire_q: Query<&mut Node, (With<FurnaceFireFill>, Without<FurnaceOverlayRoot>)>,
-    mut cook_q: Query<
-        &mut Node,
-        (
-            With<FurnaceCookFill>,
-            Without<FurnaceOverlayRoot>,
-            Without<FurnaceFireFill>,
-        ),
-    >,
-) {
-    let Ok(mut root) = root_q.single_mut() else {
-        return;
-    };
-    let UiMode::Furnace(pos) = session.ui_mode else {
-        root.display = Display::None;
-        return;
-    };
-    root.display = Display::Flex;
-
-    let default_state = voxel_core::furnace::FurnaceState::default();
-    let fstate = world.furnaces.get(&pos).unwrap_or(&default_state);
-
-    let fmt_slot = |s: Option<ItemStack>| -> String {
-        s.map(|st| format!("{} ×{}", st.item.def().name, st.count))
-            .unwrap_or_else(|| "Vacío".into())
-    };
-
-    if let Ok(mut txt) = text_q.single_mut() {
-        txt.0 = format!(
-            "Entrada: {}    Combustible: {}\nSalida: {}    Estado: {}",
-            fmt_slot(fstate.input),
-            fmt_slot(fstate.fuel),
-            fmt_slot(fstate.output),
-            if fstate.is_lit() { "Encendido" } else { "Apagado" },
-        );
-    }
-    if let Ok(mut fire) = fire_q.single_mut() {
-        fire.width = Val::Percent(fstate.burn_progress() * 100.0);
-    }
-    if let Ok(mut cook) = cook_q.single_mut() {
-        cook.width = Val::Percent(fstate.cook_progress() * 100.0);
-    }
 }

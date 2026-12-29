@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="0.2.0"
+VERSION="1.0.0"
 TARGET="x86_64-pc-windows-gnu"
 EXE_SRC="$ROOT/target/$TARGET/release/voxel_game.exe"
 STAGING="$ROOT/dist/staging"
@@ -33,8 +33,8 @@ for runtime_dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
     fi
 done
 
-echo "==> 4/5 Exportando plantilla de Texture Pack 16×16..."
-cargo run --release -p voxel_core --bin export_assets -- --export-template-pack "$STAGING/texture_packs/template"
+echo "==> 4/5 Exportando plantilla de Texture Pack 32×32..."
+cargo run --release -p voxel_core --bin export_assets -- --export-template-pack "$STAGING/texture_packs/template" --export-ico "$ROOT/installer/voxelcraft.ico"
 
 echo "==> 5/5 Generando instalador NSIS y ZIP portable..."
 makensis -V2 "$ROOT/installer/voxelcraft.nsi"

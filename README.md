@@ -1,120 +1,67 @@
-# VoxelCraft v0.2.0 (Rust + Bevy 0.20.1)
+# VoxelCraft v1.0.0 — Edición Completa (Rust + Bevy)
 
-Videojuego voxel de escritorio nativo inspirado en las mecánicas documentadas en [Minecraft Wiki](https://minecraft.wiki/), diseñado desde cero con **Rust (edición 2024)** y **Bevy `0.20.1`** priorizando rendimiento, bajo consumo de memoria y arquitectura modular.
-
----
-
-## Arquitectura del proyecto
-
-El workspace se divide en dos crates independientes para separar la simulación pura del motor gráfico:
-
-```text
-voxelcraft/
-├── Cargo.toml                  # Workspace v0.2.0, Bevy recortado, strip en release, thin-LTO
-├── .cargo/config.toml          # Enlace estático MinGW-w64 para x86_64-pc-windows-gnu
-├── .github/workflows/          # Flujo automático de instalador Windows (MSVC + NSIS)
-├── installer/
-│   ├── voxelcraft.ico          # Icono pixel-art isométrico multi-resolución
-│   ├── voxelcraft.nsi          # Instalador NSIS en español (MUI2 + LZMA)
-│   ├── VoxelCraft-Debug.bat    # Lanzador diagnóstico con registro en %APPDATA%
-│   └── build_windows_installer.sh
-├── crates/
-│   ├── voxel_core/             # Motor lógico puro en Rust (sin GPU ni Bevy)
-│   │   ├── src/lib.rs          # Constantes 16×384×16, Y=-64..319, coords euclidianas
-│   │   ├── src/block.rs        # 42 bloques (incluye Obsidiana y Horno encendido)
-│   │   ├── src/chunk.rs        # Subchunks Uniform/Dense, biomas, heightmap y fluidos
-│   │   ├── src/worldgen.rs     # Generación determinista: biomas, cuevas 3D, menas y árboles
-│   │   ├── src/lighting.rs     # Iluminación BFS 0–15 (cielo + bloque) con cola dual
-│   │   ├── src/meshing.rs      # Greedy Meshing 2D, snapshot 18×18×18, AO suave y tintes
-│   │   ├── src/physics.rs      # Física AABB, anti-caída, agua y raycast 3D DDA con fluidos
-│   │   ├── src/inventory.rs    # 36 slots, herramientas, cubos, comida y 24 recetas
-│   │   ├── src/furnace.rs      # Horno funcional (200 ticks, combustibles y cubo de lava)
-│   │   ├── src/entities.rs     # Mobs con IA, quemadura solar, drops físicos y combate
-│   │   ├── src/simulation.rs   # Agua, lava lenta y reacciones (Obsidiana/Adoquín/Piedra)
-│   │   ├── src/persistence.rs  # Guardado atómico LZ4 + world.json (incluye hornos)
-│   │   ├── src/atlas.rs        # Atlas pixel-art procedural 16×16 y cargador de packs
-│   │   └── tests/core_tests.rs # 15 pruebas de integración y benchmark 3×3
-│   └── voxel_game/             # Aplicación nativa de escritorio con Bevy 0.20.1
-│       ├── build.rs            # Incrusta icono y metadatos VERSIONINFO en Windows
-│       └── src/
-│           ├── main.rs               # CLI, modo portable/%APPDATA% y 20 TPS (FixedUpdate)
-│           ├── state.rs              # Estado global, modos Survival/Creative y Player
-│           ├── voxel_atlas.wesl      # Shader WESL para repetición pixel-perfect en Greedy
-│           ├── atlas_plugin.rs       # ExtendedMaterial compartido + recarga (F5)
-│           ├── world_plugin.rs       # Carga/descarga en espiral y mallado paralelo
-│           ├── atmosphere_plugin.rs  # Ciclo día/noche (24,000 ticks), sol y niebla
-│           ├── entities_plugin.rs    # Mobs naturales, spawn F7, combate y drops físicos
-│           ├── player_plugin.rs      # Cámara FPS, minado, cubos, horno, Q drop y combate
-│           ├── simulation_plugin.rs  # 20 TPS, fundición de hornos, vida/hambre/oxígeno
-│           └── hud_plugin.rs         # Hotbar, F3, Inventario, Horno y menú de Pausa
-```
+Videojuego sandbox voxel de alto rendimiento escrito en **Rust** (`edition 2024`) sobre **Bevy `0.20.1`**, con arte pixel-art procedural **`32×32` 100% original**, menús completos, inventario gráfico interactivo, personaje y criaturas articuladas texturizadas, pantalla completa y **campaña completa con 3 dimensiones y Final**.
 
 ---
 
-## Novedades de la Fase 2 (v0.2.0)
+## Novedades principales de v1.0.0
 
-- **Greedy Meshing 2D + Shader WESL**: fusiona caras planas contiguas del mismo material/luz/color en rectángulos `w × h` usando `ATTRIBUTE_UV_0` repetible + `ATTRIBUTE_UV_1` para el origen del tile en [`voxel_atlas.wesl`](crates/voxel_game/src/voxel_atlas.wesl), reduciendo drásticamente triángulos y vértices sin sacrificar *Ambient Occlusion* suave.
-- **Horno funcional con fundición (20 TPS)**: funde hierro bruto → lingote de hierro, oro bruto → lingote de oro, arena → cristal, adoquín → piedra, arcilla → ladrillo, troncos → carbón vegetal y carne cruda → filete asado. Emite luz (`FURNACE_LIT`, nivel 13) y se persiste en `world.json`. Los cubos de lava devuelven cubo vacío al usarse como combustible.
-- **Lava lenta + reacciones con agua**:
-  - Agua + fuente de lava → **Obsidiana** (solo extraíble con pico de diamante).
-  - Agua + lava fluyendo → **Adoquín**.
-  - Lava cayendo sobre agua → **Piedra**.
-  - Cubo vacío recoge fuentes de agua/lava y las vierte de nuevo.
-- **Mobs con IA, drops físicos y combate cuerpo a cuerpo**: cerdos y vacas (de día), zombis (se queman con luz solar) y slimes (de noche/oscuridad), con detección rayo-AABB, retroceso (*knockback*), daño por arma, suelta física de ítems con gravedad/rebote/recogida automática, tecla `Q` para soltar ítems y `F7` para invocar mobs de prueba.
+- **Ícono integrado en ventana y barra de tareas**: embebido en Windows tanto para compilaciones **MSVC** (`rc.exe`) como **MinGW** (`windres`), y aplicado en tiempo de ejecución vía `winit` (`set_window_icon` / `set_taskbar_icon`).
+- **Menú Principal, Selector de Mundos, Ajustes y Pausa**:
+  - Fondo 3D panorámico animado en vivo.
+  - **Jugar** (lista mundos guardados o crea uno nuevo con semilla personalizable y modo Supervivencia/Creativo).
+  - **Ajustes** persistentes (`settings.json`): **Pantalla completa (`F11`)**, distancia de visión (`4–16`), FOV (`60°–110°`), sensibilidad del ratón, perspectiva de cámara (`F5`) y recarga de texture pack (`F9`).
+  - **Salir del juego** (con guardado automático).
+- **Pixel-art `32×32` renovado (`512×512`)**: 62 tiles de bloques detallados (relieve, biseles, vetas orgánicas, menas con facetas, agua cáustica, magma, obsidiana, ladrillos infernales, piedra del Fin y portales).
+- **Inventario gráfico estilo clásico (`E`), Mesa de trabajo (`3×3`) y Horno gráfico**:
+  - Íconos **`32×32` reales** en todos los slots (cubos isométricos 3D para bloques y sprites pixel-art para herramientas, armas, comida y objetos).
+  - Interacción real con ratón: **clic izquierdo** (mover/apilar/intercambiar), **clic derecho** (tomar mitad / dejar 1), **`Shift + clic`** (transferencia rápida), ícono flotante en cursor y *tooltip* oscuro.
+  - **Libro de Recetas** con íconos y **Catálogo Creativo** completo.
+  - Horno gráfico con llama animada y flecha de fundición.
+- **Personaje y mobs articulados con pieles `64×64`**:
+  - Avatar del jugador visible en 3ª persona (`F5`) + mano/ítem 3D en 1ª persona con animación de caminar y golpe.
+  - 6 especies articuladas: **Cerdo**, **Vaca**, **Zombi** (se quema al sol), **Slime**, **Acechador del Vacío** (*Void Stalker*) y **Espíritu Ígneo** (*Blaze Spirit* que dispara bolas de fuego).
+  - **Drops físicos texturizados** (mini-bloques 3D e ítems flotantes).
+- **Campaña completa hasta El Final (3 Dimensiones)**:
+  1. **Mundo Principal** (*Overworld*): recolecta madera, piedra, hierro, diamantes y **obsidiana** (agua + lava).
+  2. **El Inframundo** (*Nether*): construye un marco rectangular de **obsidiana** (mínimo `4×5`) y enciéndelo con **Pedernal y Acero** (`Lingote de hierro + Pedernal`; el pedernal se fabrica con `2 Grava`). Entra al portal morado para llegar a El Inframundo, busca la **Fortaleza Infernal** y derrota **Espíritus Ígneos** para obtener **Varas Ígneas → Polvo Ígneo**.
+  3. **Santuario del Fin**: derrota **Acechadores del Vacío** (de noche o en El Inframundo/Fin) para conseguir **Perlas del Vacío** y combina `Perla del Vacío + Polvo Ígneo` para fabricar **Ojos del Vacío**. Lánzalos al aire con **Click Der.** para seguir su dirección hasta la torre de ladrillos musgosos del Santuario subterráneo.
+  4. **El Fin**: coloca **6 Ojos del Vacío** en los marcos vacíos del anillo del portal y salta adentro. Destruye los **6 Cristales del Vacío** sobre los pilares de obsidiana (cuerpo a cuerpo o con **Arco y Flechas**) y derrota al **Dragón del Vacío**.
+  5. **Pantalla Final**: al derrotar al Dragón aparecerán el **Huevo del Dragón** y el **Portal de Retorno** en el centro. Entra al portal para ver el **Poema del Final**, tus estadísticas y el logro *¡Cazador del Vacío!*.
 
 ---
 
 ## Controles
 
-| Acción | Control |
+| Acción | Tecla / Botón |
 |---|---|
-| Moverse | `W`, `A`, `S`, `D` |
-| Saltar / Nadar hacia arriba | `Espacio` (doble toque en Creativo alterna vuelo) |
-| Agacharse (anti-caída en bordes) / Bajar volando | `Shift` |
-| Correr (Sprint) | `Ctrl` |
-| Minar bloque / Atacar mob | Clic izquierdo |
-| Colocar bloque / Comer / Mesa `3×3` / Horno / Cubos | Clic derecho |
-| Soltar 1 unidad del ítem seleccionado | `Q` |
-| Seleccionar slot del hotbar | Teclas `1–9` o rueda del ratón |
-| Inventario y crafteo `2×2` | `E` |
+| Moverse | `W A S D` |
+| Saltar / Nadar / Volar | `Espacio` (doble toque en Creativo) |
+| Agacharse / Correr | `Shift` / `Ctrl` |
+| Golpear / Minar | `Click Izquierdo` |
+| Colocar / Abrir mesa u horno / Usar ítem / Comer / Arco | `Click Derecho` |
+| Inventario gráfico (`2×2` + Libro de Recetas) | `E` |
+| Soltar ítem al suelo | `Q` |
+| Seleccionar slot hotbar | `1–9` o rueda del ratón |
+| Alternar Pantalla Completa | `F11` |
+| Cambiar cámara (1ª / 3ª espalda / 3ª frente) | `F5` |
+| Panel técnico de depuración | `F3` |
+| Guardar mundo manualmente | `F6` |
+| Invocar enemigo (Shift+F7: Vaca) | `F7` |
+| Recargar Texture Pack `32×32` externo | `F9` |
+| Velocidad ciclo día/noche (`1×` / `25×`) | `T` |
 | Alternar Supervivencia / Creativo | `G` |
-| Alternar vuelo (modo Creativo) | `F` |
-| Invocar Zombi / Vaca de prueba | `F7` / `Shift + F7` |
-| Panel de depuración estilo F3 | `F3` |
-| Recargar texture pack externo en caliente | `F5` |
-| Guardar mundo manualmente | `F6` (autoguarda cada 60 s y al salir) |
-| Acelerar / normalizar ciclo día-noche (`1×` / `25×`) | `T` |
-| Reducir / aumentar distancia de visión (4–16 chunks) | `[` / `]` |
-| Pausa / liberar cursor | `Esc` |
+| Pausa / Cerrar menú | `Esc` |
 
 ---
 
-## Instalador para Windows (`.exe`) y versión portable
+## Instalación y compilación
 
-- **Descarga directa**: ve a la pestaña **Releases** del repositorio en GitHub para bajar:
-  - `VoxelCraft-Setup-0.2.0.exe` — Instalador NSIS en español para Windows 10/11 64-bit (sin privilegios de administrador y con enlace estático de MinGW).
-  - `VoxelCraft-0.2.0-Windows-Portable.zip` — Versión portable (extraer y ejecutar `VoxelCraft.exe`).
-- **Compilar instalador desde Linux**: `./installer/build_windows_installer.sh`
-- **Compilar desde Windows**: instala NSIS (`makensis`) y ejecuta `cargo build --release -p voxel_game` + `makensis installer/voxelcraft.nsi`. También está configurado [`.github/workflows/windows-installer.yml`](.github/workflows/windows-installer.yml).
-- **Guardado de mundos**:
-  - Instalado: `%APPDATA%\VoxelCraft\saves\` (se conserva intacto al desinstalar).
-  - Portable (`portable.flag` o `--portable`): carpeta `saves\` junto al `.exe`.
-- **Diagnóstico**: abre **VoxelCraft (Modo Debug)** o `VoxelCraft-Debug.bat` para registrar logs en `%APPDATA%\VoxelCraft\voxelcraft.log`.
-
----
-
-## Compilar y ejecutar desde código fuente
-
-```bash
-# Ejecutar en modo optimizado (recomendado)
-cargo run --release -p voxel_game
-
-# Opciones CLI
-cargo run --release -p voxel_game -- --seed 12345 --world mi_aventura
-cargo run --release -p voxel_game -- --pack ./mi_texture_pack
-cargo run -p voxel_game -- --export-atlas atlas_preview.png
-cargo run -p voxel_game -- --export-template-pack ./mi_pack
-
-# Pruebas del núcleo lógico y benchmark Greedy 3×3
-cargo test -p voxel_core -- --nocapture
-```
+- **Instalador Windows (`VoxelCraft-Setup-1.0.0.exe`)**: instalación por usuario en `%LOCALAPPDATA%\Programs\VoxelCraft` (sin permisos de administrador), accesos directos con ícono propio, modo diagnóstico (`VoxelCraft-Debug.bat`) y desinstalador. Conserva intactos tus mundos en `%APPDATA%\VoxelCraft\saves`.
+- **Portable Windows (`VoxelCraft-1.0.0-Windows-Portable.zip`)**: descomprime y ejecuta `VoxelCraft.exe`. Incluye `portable.flag` para guardar mundos y ajustes junto al ejecutable.
+- **Compilar desde código fuente**:
+  ```bash
+  cargo test -p voxel_core
+  cargo run --release -p voxel_game
+  ```
+- **Texture packs personalizados**: coloca PNGs (`32×32` o escalables) en `texture_packs/active/blocks/<nombre>.png` usando como referencia la plantilla en `texture_packs/template/blocks/` y pulsa **`F9`** en el juego.

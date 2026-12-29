@@ -2,11 +2,11 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use voxel_core::block::BlockId;
 use voxel_core::lighting::update_light_at;
-use voxel_core::persistence::{WorldMeta, save_chunk, save_world_meta};
+use voxel_core::persistence::{WorldMeta, save_chunk_dim, save_world_meta};
 use voxel_core::simulation::tick_world_simulation;
 
 use crate::atmosphere_plugin::WorldClock;
-use crate::state::{GameConfig, GameMode, GameSession, Player};
+use crate::state::{AppScreen, GameConfig, GameMode, GameSession, Player, UiMode, WorldProgress};
 use crate::world_plugin::WorldResource;
 
 const AUTOSAVE_INTERVAL_SECS: f32 = 60.0;
@@ -35,15 +35,23 @@ impl Plugin for SimulationPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (tick_status_banner, handle_saving));
+            .add_systems(Update, (tick_status_banner, track_play_time, handle_saving));
     }
 }
 
-fn advance_world_clock(mut clock: ResMut<WorldClock>) {
-    clock.advance_fixed();
+fn advance_world_clock(session: Res<GameSession>, mut clock: ResMut<WorldClock>) {
+    if session.screen == AppScreen::Playing && session.ui_mode == UiMode::Playing {
+        clock.advance_fixed();
+    } else if session.screen != AppScreen::Playing {
+        // Giro lento de luz en el panorama del menú principal
+        clock.ticks = clock.ticks.wrapping_add(1);
+    }
 }
 
-fn step_world_ticks(mut world: ResMut<WorldResource>) {
+fn step_world_ticks(session: Res<GameSession>, mut world: ResMut<WorldResource>) {
+    if session.screen != AppScreen::Playing {
+        return;
+    }
     let WorldResource {
         data,
         pending_updates,
@@ -52,7 +60,10 @@ fn step_world_ticks(mut world: ResMut<WorldResource>) {
     tick_world_simulation(data, pending_updates, 64);
 }
 
-fn tick_furnaces(mut world: ResMut<WorldResource>) {
+fn tick_furnaces(session: Res<GameSession>, mut world: ResMut<WorldResource>) {
+    if session.screen != AppScreen::Playing {
+        return;
+    }
     let mut toggled = Vec::new();
     for (&pos, state) in &mut world.furnaces {
         if state.tick() {
@@ -81,7 +92,10 @@ fn update_survival_stats(
     world: Res<WorldResource>,
     mut player_q: Query<&mut Player>,
 ) {
-    if session.game_mode != GameMode::Survival {
+    if session.screen != AppScreen::Playing
+        || session.ui_mode != UiMode::Playing
+        || session.game_mode != GameMode::Survival
+    {
         return;
     }
     let Ok(mut player) = player_q.single_mut() else {
@@ -139,7 +153,17 @@ fn update_survival_stats(
         player.health = 20.0;
         player.hunger = 20.0;
         player.air = 10.0;
-        session.notify("¡Te has ahogado! Reapareciendo en el spawn...");
+        session.notify("¡Has caído! Reapareciendo en el punto inicial...");
+    }
+}
+
+fn track_play_time(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut progress: ResMut<WorldProgress>,
+) {
+    if session.screen == AppScreen::Playing && session.ui_mode == UiMode::Playing {
+        progress.play_time_secs += time.delta_secs_f64();
     }
 }
 
@@ -158,10 +182,11 @@ pub fn save_world_now(
     player: &Player,
     clock: &WorldClock,
     session: &GameSession,
+    progress: &WorldProgress,
 ) -> usize {
     let mut saved_chunks = 0;
     for col in world.data.chunks.values_mut() {
-        if col.modified && save_chunk(&config.world_dir, col).is_ok() {
+        if col.modified && save_chunk_dim(&config.world_dir, progress.dimension, col).is_ok() {
             col.modified = false;
             saved_chunks += 1;
         }
@@ -185,6 +210,16 @@ pub fn save_world_now(
         hunger: player.hunger,
         inventory: player.inventory.clone(),
         furnaces,
+        dimension: progress.dimension,
+        overworld_return_pos: progress.overworld_return_pos,
+        stronghold_pos: progress.stronghold_pos,
+        dragon_defeated: progress.dragon_defeated,
+        end_crystals_alive: progress.end_crystals_alive.clone(),
+        blocks_mined: progress.blocks_mined,
+        mobs_defeated: progress.mobs_defeated,
+        play_time_secs: progress.play_time_secs,
+        visited_nether: progress.visited_nether,
+        visited_end: progress.visited_end,
     };
     let _ = save_world_meta(&config.world_dir, &meta);
     saved_chunks
@@ -200,15 +235,19 @@ fn handle_saving(
     player_q: Query<&Player>,
     clock: Res<WorldClock>,
     mut session: ResMut<GameSession>,
+    progress: Res<WorldProgress>,
 ) {
+    let exiting = exit_reader.read().count() > 0;
+    if session.screen != AppScreen::Playing {
+        return;
+    }
     let manual = keys.just_pressed(KeyCode::F6);
     let periodic = save_timer.0.tick(time.delta()).just_finished();
-    let exiting = exit_reader.read().count() > 0;
 
     if (manual || periodic || exiting)
         && let Ok(player) = player_q.single()
     {
-        let count = save_world_now(&config, &mut world, player, &clock, &session);
+        let count = save_world_now(&config, &mut world, player, &clock, &session, &progress);
         if manual {
             session.notify(format!("Mundo guardado ({count} chunks modificados)"));
         }

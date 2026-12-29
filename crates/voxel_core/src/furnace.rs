@@ -17,6 +17,8 @@ pub const fn smelt_output(input: ItemId) -> Option<ItemId> {
         ItemId::CLAY => Some(ItemId::BRICK),
         ItemId::OAK_LOG | ItemId::BIRCH_LOG | ItemId::SPRUCE_LOG => Some(ItemId::CHARCOAL),
         ItemId::RAW_BEEF => Some(ItemId::COOKED_BEEF),
+        ItemId::RAW_PORK => Some(ItemId::COOKED_PORK),
+        ItemId::NETHERRACK => Some(ItemId::BRICK),
         _ => None,
     }
 }

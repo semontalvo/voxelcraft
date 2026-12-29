@@ -4,7 +4,32 @@ use noise::{NoiseFn, Perlin};
 
 use crate::block::BlockId;
 use crate::chunk::{BiomeId, ChunkColumn};
-use crate::{CHUNK_SIZE, MIN_Y, SEA_LEVEL};
+use crate::{CHUNK_SIZE, DimensionId, MIN_Y, SEA_LEVEL};
+
+/// Coordenadas superiores exactas de los 6 pilares de obsidiana en El Fin.
+pub const fn end_pillar_tops() -> [[i32; 3]; 6] {
+    [
+        [28, 82, 0],
+        [14, 78, 24],
+        [-14, 85, 24],
+        [-28, 76, 0],
+        [-14, 84, -24],
+        [14, 80, -24],
+    ]
+}
+
+/// Posición determinista del centro de la cámara del Santuario del Fin (`180..=230` bloques del origen).
+pub fn stronghold_center(seed: u64) -> [i32; 3] {
+    let mut h = seed ^ 0x517C_C1B7_2722_0A95;
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    let angle = ((h % 360) as f64).to_radians();
+    let dist = 180.0 + ((h >> 16) % 51) as f64;
+    let sx = (angle.cos() * dist).round() as i32;
+    let sz = (angle.sin() * dist).round() as i32;
+    [sx, 42, sz]
+}
 
 /// Generador determinista y seguro entre hilos (`Send + Sync`).
 pub struct WorldGenerator {
@@ -368,6 +393,308 @@ impl WorldGenerator {
                 let h = Self::hash3(self.seed.wrapping_add(444), base_wx + lx as i32, sy, base_wz + lz as i32);
                 if h.is_multiple_of(11) {
                     col.set_block(lx, sy + 1, lz, BlockId::TALL_GRASS);
+                }
+            }
+        }
+
+        self.place_stronghold_if_intersects(&mut col, base_wx, base_wz);
+
+        col.recompute_heightmap_and_skylight();
+        col.mark_all_non_empty_dirty();
+        col.modified = false;
+        col
+    }
+
+    /// Genera un chunk para la dimensión solicitada (`Overworld`, `Nether` o `End`).
+    pub fn generate_chunk_for_dim(&self, dim: DimensionId, cx: i32, cz: i32) -> ChunkColumn {
+        match dim {
+            DimensionId::Overworld => self.generate_chunk(cx, cz),
+            DimensionId::Nether => self.generate_nether_chunk(cx, cz),
+            DimensionId::End => self.generate_end_chunk(cx, cz),
+        }
+    }
+
+    /// Esculpe el Santuario del Fin (ruina superficial, acceso vertical y sala del portal `3×3`)
+    /// si este chunk intersecta `stronghold_center(self.seed)`.
+    fn place_stronghold_if_intersects(&self, col: &mut ChunkColumn, base_wx: i32, base_wz: i32) {
+        let [sx, sy, sz] = stronghold_center(self.seed);
+        let min_wx = sx - 6;
+        let max_wx = sx + 6;
+        let min_wz = sz - 6;
+        let max_wz = sz + 6;
+        if base_wx + 15 < min_wx || base_wx > max_wx || base_wz + 15 < min_wz || base_wz > max_wz {
+            return;
+        }
+
+        let surface_y = self.sample_column(sx, sz).1.max(SEA_LEVEL + 2);
+
+        for lz in 0..CHUNK_SIZE {
+            let wz = base_wz + lz as i32;
+            let dz = wz - sz;
+            if dz.abs() > 6 {
+                continue;
+            }
+            for lx in 0..CHUNK_SIZE {
+                let wx = base_wx + lx as i32;
+                let dx = wx - sx;
+                if dx.abs() > 6 {
+                    continue;
+                }
+
+                // Cámara subterránea 11×7×11 (dx,dz en -5..=5, dy en -1..=5)
+                if dx.abs() <= 5 && dz.abs() <= 5 {
+                    for dy in -1..=5 {
+                        let wy = sy + dy;
+                        let is_wall = dx.abs() == 5 || dz.abs() == 5 || dy == -1 || dy == 5;
+                        let b = if is_wall {
+                            if (wx + wy + wz).rem_euclid(3) == 0 {
+                                BlockId::MOSSY_STONE_BRICKS
+                            } else {
+                                BlockId::STONE_BRICKS
+                            }
+                        } else {
+                            BlockId::AIR
+                        };
+                        col.set_block(lx, wy, lz, b);
+                    }
+
+                    // Antorchas en esquinas interiores
+                    if dx.abs() == 4 && dz.abs() == 4 {
+                        col.set_block(lx, sy + 2, lz, BlockId::TORCH);
+                    }
+
+                    // Anillo 5×5 de 12 marcos del Portal del Fin (6 ya activados, 6 vacíos)
+                    if dx.abs() <= 2 && dz.abs() <= 2 {
+                        let on_ring = dx.abs() == 2 || dz.abs() == 2;
+                        let is_corner = dx.abs() == 2 && dz.abs() == 2;
+                        if on_ring && !is_corner {
+                            // 6 pre-encendidos en patrón simétrico para requerir 6 Ojos del Vacío.
+                            let pre_lit = (dx == -2 && dz <= 0)
+                                || (dx == 2 && dz >= 0)
+                                || (dz == -2 && dx == 0)
+                                || (dz == 2 && dx == 0);
+                            let frame = if pre_lit {
+                                BlockId::END_PORTAL_FRAME_LIT
+                            } else {
+                                BlockId::END_PORTAL_FRAME
+                            };
+                            col.set_block(lx, sy, lz, frame);
+                        } else if dx.abs() <= 1 && dz.abs() <= 1 {
+                            col.set_block(lx, sy - 1, lz, BlockId::LAVA);
+                            col.set_block(lx, sy, lz, BlockId::AIR);
+                        }
+                    }
+                }
+
+                // Torre de ruinas musgosas en superficie encima del santuario (señal visual)
+                if dx.abs() <= 3 && dz.abs() <= 3 {
+                    for wy in surface_y..=(surface_y + 7) {
+                        let edge = dx.abs() == 3 || dz.abs() == 3;
+                        if edge && (dx.abs() == 3 && dz.abs() == 3 || wy <= surface_y + 4) {
+                            let is_door = dz == 3 && dx.abs() <= 1 && wy <= surface_y + 2;
+                            if is_door {
+                                col.set_block(lx, wy, lz, BlockId::AIR);
+                            } else {
+                                let b = if (wx + wy + wz).rem_euclid(2) == 0 {
+                                    BlockId::MOSSY_STONE_BRICKS
+                                } else {
+                                    BlockId::STONE_BRICKS
+                                };
+                                col.set_block(lx, wy, lz, b);
+                            }
+                        } else if wy == surface_y {
+                            col.set_block(lx, wy, lz, BlockId::STONE_BRICKS);
+                        } else {
+                            col.set_block(lx, wy, lz, BlockId::AIR);
+                        }
+                    }
+                    if dx.abs() == 2 && dz.abs() == 2 {
+                        col.set_block(lx, surface_y + 2, lz, BlockId::TORCH);
+                    }
+                }
+
+                // Pozo de acceso con bordes de ladrillo que conecta la torre con la cámara
+                if dx.abs() <= 1 && dz.abs() <= 1 {
+                    for wy in (sy + 1)..surface_y {
+                        if dx == 0 && dz == 0 {
+                            col.set_block(lx, wy, lz, BlockId::AIR);
+                        } else if col.get_block(lx, wy, lz).is_air() {
+                            col.set_block(lx, wy, lz, BlockId::STONE_BRICKS);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Genera un chunk de **El Inframundo** (cavernas de netherrack, mar de lava, glowstone y fortaleza).
+    fn generate_nether_chunk(&self, cx: i32, cz: i32) -> ChunkColumn {
+        let mut col = ChunkColumn::new(cx, cz);
+        let base_wx = cx * CHUNK_SIZE as i32;
+        let base_wz = cz * CHUNK_SIZE as i32;
+
+        for lz in 0..CHUNK_SIZE {
+            let wz = base_wz + lz as i32;
+            for lx in 0..CHUNK_SIZE {
+                let wx = base_wx + lx as i32;
+                col.set_biome(lx, lz, BiomeId::NetherWastes);
+
+                col.set_block(lx, 0, lz, BlockId::BEDROCK);
+                col.set_block(lx, 127, lz, BlockId::BEDROCK);
+
+                for wy in 1..127 {
+                    let n1 = self
+                        .cave_cheese
+                        .get([wx as f64 * 0.038, wy as f64 * 0.052, wz as f64 * 0.038]);
+                    let n2 = self
+                        .cave_a
+                        .get([wx as f64 * 0.065, wy as f64 * 0.075, wz as f64 * 0.065]);
+                    // Caverna abierta entre Y=32 y Y=104 con columnas y terrazas
+                    let height_bias = if wy < 28 {
+                        -0.65
+                    } else if wy > 112 {
+                        -0.65
+                    } else if wy < 46 {
+                        (46 - wy) as f64 * -0.025
+                    } else if wy > 92 {
+                        (wy - 92) as f64 * -0.025
+                    } else {
+                        0.28
+                    };
+                    let density = n1 * 0.65 + n2 * 0.35 + height_bias;
+
+                    if density > 0.08 {
+                        if wy <= 31 {
+                            col.set_block(lx, wy, lz, BlockId::LAVA);
+                        } else {
+                            col.set_block(lx, wy, lz, BlockId::AIR);
+                        }
+                    } else {
+                        let patch = self.detail.get([wx as f64 * 0.09, wz as f64 * 0.09]);
+                        let block = if wy >= 30 && wy <= 36 && patch > 0.28 {
+                            BlockId::SOUL_SAND
+                        } else if wy >= 28 && wy <= 33 && patch < -0.35 {
+                            BlockId::MAGMA_BLOCK
+                        } else {
+                            BlockId::NETHERRACK
+                        };
+                        col.set_block(lx, wy, lz, block);
+                    }
+                }
+
+                // Racimos de piedra luminosa colgando del techo
+                let gh = Self::hash3(self.seed.wrapping_add(777), wx, 100, wz);
+                if gh.is_multiple_of(43) {
+                    for wy in (70..118).rev() {
+                        if col.get_block(lx, wy, lz) == BlockId::NETHERRACK
+                            && col.get_block(lx, wy - 1, lz).is_air()
+                        {
+                            let len = 2 + (gh % 4) as i32;
+                            for dy in 1..=len {
+                                if wy - dy > 35 {
+                                    col.set_block(lx, wy - dy, lz, BlockId::GLOWSTONE);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                // Fortaleza Infernal centrada cerca de (0, 52, 0) para encontrar Espíritus Ígneos y ladrillos
+                if wx.abs() <= 14 && wz.abs() <= 14 {
+                    for wy in 48..62 {
+                        col.set_block(lx, wy, lz, BlockId::AIR);
+                    }
+                    col.set_block(lx, 47, lz, BlockId::NETHER_BRICKS);
+                    // Almenas y pilares en los bordes
+                    let on_edge = wx.abs() == 14 || wz.abs() == 14;
+                    if on_edge {
+                        col.set_block(lx, 48, lz, BlockId::NETHER_BRICKS);
+                        if (wx + wz).rem_euclid(2) == 0 {
+                            col.set_block(lx, 49, lz, BlockId::NETHER_BRICKS);
+                        }
+                    }
+                    if wx.abs() % 7 == 0 && wz.abs() % 7 == 0 && (wx.abs() == 14 || wz.abs() == 14) {
+                        for wy in 32..=54 {
+                            col.set_block(lx, wy, lz, BlockId::NETHER_BRICKS);
+                        }
+                        col.set_block(lx, 55, lz, BlockId::GLOWSTONE);
+                    }
+                }
+            }
+        }
+
+        col.recompute_heightmap_and_skylight();
+        col.mark_all_non_empty_dirty();
+        col.modified = false;
+        col
+    }
+
+    /// Genera un chunk de **El Fin** (isla flotante de piedra del Fin, 6 pilares de obsidiana,
+    /// plataforma de llegada y pedestal central de salida).
+    fn generate_end_chunk(&self, cx: i32, cz: i32) -> ChunkColumn {
+        let mut col = ChunkColumn::new(cx, cz);
+        let base_wx = cx * CHUNK_SIZE as i32;
+        let base_wz = cz * CHUNK_SIZE as i32;
+        let pillars = end_pillar_tops();
+
+        for lz in 0..CHUNK_SIZE {
+            let wz = base_wz + lz as i32;
+            for lx in 0..CHUNK_SIZE {
+                let wx = base_wx + lx as i32;
+                col.set_biome(lx, lz, BiomeId::TheEnd);
+
+                let dist = ((wx * wx + wz * wz) as f64).sqrt();
+                let warp = self.detail.get([wx as f64 * 0.045, wz as f64 * 0.045]) * 4.5;
+                let max_r = 46.0 + warp;
+
+                if dist <= max_r {
+                    let norm = (dist / max_r).clamp(0.0, 1.0);
+                    let top_noise = self.peaks.get([wx as f64 * 0.055, wz as f64 * 0.055]) * 2.5;
+                    let top_y = (63.5 + top_noise * (1.0 - norm * 0.7)).round() as i32;
+                    let bottom_y = (46.0 + norm * norm * 16.0 - top_noise.abs() * 2.0).round() as i32;
+                    for wy in bottom_y..=top_y {
+                        col.set_block(lx, wy, lz, BlockId::END_STONE);
+                    }
+                }
+
+                // 6 pilares de obsidiana con corona de bedrock en la cima para Cristales del Vacío
+                for &[px, top_y, pz] in &pillars {
+                    let dx = wx - px;
+                    let dz = wz - pz;
+                    if dx * dx + dz * dz <= 5 {
+                        for wy in 52..top_y {
+                            col.set_block(lx, wy, lz, BlockId::OBSIDIAN);
+                        }
+                        if dx == 0 && dz == 0 {
+                            col.set_block(lx, top_y, lz, BlockId::BEDROCK);
+                        }
+                    }
+                }
+
+                // Plataforma de llegada de obsidiana en (0, 62, 34)
+                if wx.abs() <= 2 && (wz - 34).abs() <= 2 {
+                    col.set_block(lx, 62, lz, BlockId::OBSIDIAN);
+                    for wy in 63..=67 {
+                        col.set_block(lx, wy, lz, BlockId::AIR);
+                    }
+                }
+
+                // Pedestal central del portal de retorno en (0, 64, 0)
+                if wx.abs() <= 2 && wz.abs() <= 2 {
+                    let is_corner = wx.abs() == 2 && wz.abs() == 2;
+                    if !is_corner {
+                        col.set_block(lx, 63, lz, BlockId::END_STONE);
+                        if wx == 0 && wz == 0 {
+                            for wy in 64..=67 {
+                                col.set_block(lx, wy, lz, BlockId::BEDROCK);
+                            }
+                        } else if wx.abs() == 2 || wz.abs() == 2 {
+                            col.set_block(lx, 64, lz, BlockId::BEDROCK);
+                        } else {
+                            col.set_block(lx, 64, lz, BlockId::AIR);
+                        }
+                    }
                 }
             }
         }

@@ -34,6 +34,14 @@ impl ItemId {
     pub const SNOW_BLOCK: Self = Self(BlockId::SNOW_BLOCK.0);
     pub const STONE: Self = Self(BlockId::STONE.0);
     pub const OBSIDIAN: Self = Self(BlockId::OBSIDIAN.0);
+    pub const NETHERRACK: Self = Self(BlockId::NETHERRACK.0);
+    pub const NETHER_BRICKS: Self = Self(BlockId::NETHER_BRICKS.0);
+    pub const SOUL_SAND: Self = Self(BlockId::SOUL_SAND.0);
+    pub const END_STONE: Self = Self(BlockId::END_STONE.0);
+    pub const END_PORTAL_FRAME: Self = Self(BlockId::END_PORTAL_FRAME.0);
+    pub const DRAGON_EGG: Self = Self(BlockId::DRAGON_EGG.0);
+    pub const MOSSY_STONE_BRICKS: Self = Self(BlockId::MOSSY_STONE_BRICKS.0);
+    pub const MAGMA_BLOCK: Self = Self(BlockId::MAGMA_BLOCK.0);
 
     // Materiales y comida (100+)
     pub const STICK: Self = Self(100);
@@ -53,6 +61,16 @@ impl ItemId {
     pub const BUCKET: Self = Self(114);
     pub const WATER_BUCKET: Self = Self(115);
     pub const LAVA_BUCKET: Self = Self(116);
+    pub const RAW_PORK: Self = Self(117);
+    pub const COOKED_PORK: Self = Self(118);
+    pub const FLINT: Self = Self(119);
+    pub const FLINT_AND_STEEL: Self = Self(140);
+    pub const VOID_PEARL: Self = Self(141);
+    pub const BLAZE_ROD: Self = Self(142);
+    pub const BLAZE_POWDER: Self = Self(143);
+    pub const VOID_EYE: Self = Self(144);
+    pub const BOW: Self = Self(145);
+    pub const ARROW: Self = Self(146);
 
     // Herramientas (120+)
     pub const WOOD_PICKAXE: Self = Self(120);
@@ -107,7 +125,16 @@ impl ItemId {
             BlockId::REDSTONE_ORE => Some((Self::REDSTONE, 4)),
             BlockId::FURNACE_LIT => Some((Self::FURNACE, 1)),
             BlockId::OBSIDIAN => Some((Self::OBSIDIAN, 1)),
-            BlockId::GLASS | BlockId::ICE | BlockId::TALL_GRASS | BlockId::DEAD_BUSH => None,
+            BlockId::DRAGON_EGG => Some((Self::DRAGON_EGG, 1)),
+            BlockId::NETHER_PORTAL
+            | BlockId::END_PORTAL
+            | BlockId::END_PORTAL_FRAME
+            | BlockId::END_PORTAL_FRAME_LIT
+            | BlockId::FIRE
+            | BlockId::GLASS
+            | BlockId::ICE
+            | BlockId::TALL_GRASS
+            | BlockId::DEAD_BUSH => None,
             BlockId::OAK_LEAVES => Some((Self::APPLE, 1)),
             _ => Some((Self(block.0), 1)),
         }
@@ -278,6 +305,106 @@ impl ItemId {
                 tool: None,
                 food_restore: None,
                 preview_color: [244, 120, 26, 255],
+                atlas_tile: None,
+            },
+            Self::RAW_PORK => ItemDef {
+                id: self,
+                name: "Chuleta cruda",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: Some((3, 1.8)),
+                preview_color: [236, 146, 152, 255],
+                atlas_tile: None,
+            },
+            Self::COOKED_PORK => ItemDef {
+                id: self,
+                name: "Chuleta asada",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: Some((8, 12.8)),
+                preview_color: [192, 134, 82, 255],
+                atlas_tile: None,
+            },
+            Self::FLINT => ItemDef {
+                id: self,
+                name: "Pedernal",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [68, 70, 76, 255],
+                atlas_tile: None,
+            },
+            Self::FLINT_AND_STEEL => ItemDef {
+                id: self,
+                name: "Pedernal y acero",
+                max_stack: 1,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [198, 204, 214, 255],
+                atlas_tile: None,
+            },
+            Self::VOID_PEARL => ItemDef {
+                id: self,
+                name: "Perla del Vacío",
+                max_stack: 16,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [34, 156, 142, 255],
+                atlas_tile: None,
+            },
+            Self::BLAZE_ROD => ItemDef {
+                id: self,
+                name: "Vara ígnea",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [255, 198, 42, 255],
+                atlas_tile: None,
+            },
+            Self::BLAZE_POWDER => ItemDef {
+                id: self,
+                name: "Polvo ígneo",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [250, 156, 30, 255],
+                atlas_tile: None,
+            },
+            Self::VOID_EYE => ItemDef {
+                id: self,
+                name: "Ojo del Vacío",
+                max_stack: 16,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [48, 212, 168, 255],
+                atlas_tile: None,
+            },
+            Self::BOW => ItemDef {
+                id: self,
+                name: "Arco",
+                max_stack: 1,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [148, 102, 54, 255],
+                atlas_tile: None,
+            },
+            Self::ARROW => ItemDef {
+                id: self,
+                name: "Flecha",
+                max_stack: 64,
+                place_block: None,
+                tool: None,
+                food_restore: None,
+                preview_color: [204, 206, 214, 255],
                 atlas_tile: None,
             },
             Self::APPLE => ItemDef {
@@ -1066,4 +1193,259 @@ pub static RECIPES: &[Recipe] = &[
         },
         totals: &[(ItemId::CHARCOAL, 1), (ItemId::STICK, 1)],
     },
+    Recipe {
+        name: "Pedernal ×1",
+        output: ItemId::FLINT,
+        output_count: 1,
+        requires_3x3: false,
+        pattern: RecipePattern::Shapeless(&[ItemId::GRAVEL, ItemId::GRAVEL]),
+        totals: &[(ItemId::GRAVEL, 2)],
+    },
+    Recipe {
+        name: "Pedernal y acero",
+        output: ItemId::FLINT_AND_STEEL,
+        output_count: 1,
+        requires_3x3: false,
+        pattern: RecipePattern::Shapeless(&[ItemId::IRON_INGOT, ItemId::FLINT]),
+        totals: &[(ItemId::IRON_INGOT, 1), (ItemId::FLINT, 1)],
+    },
+    Recipe {
+        name: "Polvo ígneo ×2",
+        output: ItemId::BLAZE_POWDER,
+        output_count: 2,
+        requires_3x3: false,
+        pattern: RecipePattern::Shapeless(&[ItemId::BLAZE_ROD]),
+        totals: &[(ItemId::BLAZE_ROD, 1)],
+    },
+    Recipe {
+        name: "Ojo del Vacío",
+        output: ItemId::VOID_EYE,
+        output_count: 1,
+        requires_3x3: false,
+        pattern: RecipePattern::Shapeless(&[ItemId::VOID_PEARL, ItemId::BLAZE_POWDER]),
+        totals: &[(ItemId::VOID_PEARL, 1), (ItemId::BLAZE_POWDER, 1)],
+    },
+    Recipe {
+        name: "Arco",
+        output: ItemId::BOW,
+        output_count: 1,
+        requires_3x3: true,
+        pattern: RecipePattern::Shaped {
+            width: 3,
+            height: 3,
+            cells: &[
+                None, Some(ItemId::STICK), Some(ItemId::OAK_PLANKS),
+                Some(ItemId::STICK), None, Some(ItemId::OAK_PLANKS),
+                None, Some(ItemId::STICK), Some(ItemId::OAK_PLANKS),
+            ],
+        },
+        totals: &[(ItemId::STICK, 3), (ItemId::OAK_PLANKS, 3)],
+    },
+    Recipe {
+        name: "Flechas ×8",
+        output: ItemId::ARROW,
+        output_count: 8,
+        requires_3x3: false,
+        pattern: RecipePattern::Shaped {
+            width: 1,
+            height: 2,
+            cells: &[Some(ItemId::FLINT), Some(ItemId::STICK)],
+        },
+        totals: &[(ItemId::FLINT, 1), (ItemId::STICK, 1)],
+    },
+    Recipe {
+        name: "Ladrillos infernales ×4",
+        output: ItemId::NETHER_BRICKS,
+        output_count: 4,
+        requires_3x3: false,
+        pattern: RecipePattern::Shaped {
+            width: 2,
+            height: 2,
+            cells: &[
+                Some(ItemId::NETHERRACK), Some(ItemId::NETHERRACK),
+                Some(ItemId::NETHERRACK), Some(ItemId::NETHERRACK),
+            ],
+        },
+        totals: &[(ItemId::NETHERRACK, 4)],
+    },
+];
+
+/// Evalúa una cuadrícula de crafteo real (`2×2` o `3×3`) contra `RECIPES`.
+/// Devuelve `(índice_receta, pila_resultado)`.
+pub fn match_crafting_grid(grid: &[Option<ItemStack>], side: usize) -> Option<(usize, ItemStack)> {
+    let mut non_empty: Vec<(usize, usize, ItemId)> = Vec::new();
+    for r in 0..side {
+        for c in 0..side {
+            let idx = r * 3 + c;
+            if let Some(Some(st)) = grid.get(idx) {
+                non_empty.push((c, r, st.item));
+            }
+        }
+    }
+    if non_empty.is_empty() {
+        return None;
+    }
+
+    let min_c = non_empty.iter().map(|t| t.0).min()?;
+    let max_c = non_empty.iter().map(|t| t.0).max()?;
+    let min_r = non_empty.iter().map(|t| t.1).min()?;
+    let max_r = non_empty.iter().map(|t| t.1).max()?;
+    let w = max_c - min_c + 1;
+    let h = max_r - min_r + 1;
+
+    let mut cropped = vec![None; w * h];
+    for &(c, r, item) in &non_empty {
+        cropped[(r - min_r) * w + (c - min_c)] = Some(item);
+    }
+
+    let mut flat_items: Vec<ItemId> = non_empty.iter().map(|t| t.2).collect();
+    flat_items.sort_unstable();
+
+    for (idx, recipe) in RECIPES.iter().enumerate() {
+        if recipe.requires_3x3 && side < 3 {
+            continue;
+        }
+        match recipe.pattern {
+            RecipePattern::Shapeless(req) => {
+                if req.len() == flat_items.len() {
+                    let mut sorted_req: Vec<ItemId> = req.to_vec();
+                    sorted_req.sort_unstable();
+                    if sorted_req == flat_items {
+                        return Some((idx, ItemStack::new(recipe.output, recipe.output_count)));
+                    }
+                }
+            }
+            RecipePattern::Shaped {
+                width,
+                height,
+                cells,
+            } => {
+                if width == w && height == h && cells == cropped.as_slice() {
+                    return Some((idx, ItemStack::new(recipe.output, recipe.output_count)));
+                }
+                // Permitir espejo horizontal
+                if width == w && height == h && width > 1 {
+                    let mut mirrored = vec![None; w * h];
+                    for ry in 0..h {
+                        for rx in 0..w {
+                            mirrored[ry * w + (w - 1 - rx)] = cropped[ry * w + rx];
+                        }
+                    }
+                    if cells == mirrored.as_slice() {
+                        return Some((idx, ItemStack::new(recipe.output, recipe.output_count)));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Aplica un clic estilo Minecraft sobre un slot (`Option<ItemStack>`) usando un cursor flotante.
+pub fn click_item_slot(
+    slot: &mut Option<ItemStack>,
+    cursor: &mut Option<ItemStack>,
+    right_click: bool,
+) {
+    match (cursor.as_mut(), slot.as_mut()) {
+        (None, None) => {}
+        (None, Some(s)) => {
+            if right_click && s.count > 1 {
+                let take = s.count.div_ceil(2);
+                *cursor = Some(ItemStack {
+                    item: s.item,
+                    count: take,
+                    durability: s.durability,
+                });
+                s.count -= take;
+            } else {
+                *cursor = slot.take();
+            }
+        }
+        (Some(c), None) => {
+            if right_click && c.count > 1 {
+                *slot = Some(ItemStack {
+                    item: c.item,
+                    count: 1,
+                    durability: c.durability,
+                });
+                c.count -= 1;
+            } else {
+                *slot = cursor.take();
+            }
+        }
+        (Some(c), Some(s)) => {
+            if s.item == c.item && s.item.def().max_stack > 1 {
+                let max = s.item.def().max_stack;
+                let want = if right_click { 1 } else { c.count };
+                let move_qty = want.min(max.saturating_sub(s.count));
+                if move_qty > 0 {
+                    s.count += move_qty;
+                    if c.count <= move_qty {
+                        *cursor = None;
+                    } else {
+                        c.count -= move_qty;
+                    }
+                }
+            } else if !right_click {
+                std::mem::swap(slot, cursor);
+            }
+        }
+    }
+}
+
+/// Catálogo ordenado para el panel de ítems del modo Creativo.
+pub const CREATIVE_CATALOG: &[ItemId] = &[
+    ItemId::GRASS_BLOCK,
+    ItemId::DIRT,
+    ItemId::STONE,
+    ItemId::COBBLESTONE,
+    ItemId::DEEPSLATE,
+    ItemId::SAND,
+    ItemId::GRAVEL,
+    ItemId::CLAY,
+    ItemId::OAK_LOG,
+    ItemId::OAK_PLANKS,
+    ItemId::BIRCH_LOG,
+    ItemId::BIRCH_PLANKS,
+    ItemId::SPRUCE_LOG,
+    ItemId::GLASS,
+    ItemId::BRICKS,
+    ItemId::STONE_BRICKS,
+    ItemId::MOSSY_STONE_BRICKS,
+    ItemId::SNOW_BLOCK,
+    ItemId::OBSIDIAN,
+    ItemId::NETHERRACK,
+    ItemId::NETHER_BRICKS,
+    ItemId::SOUL_SAND,
+    ItemId::MAGMA_BLOCK,
+    ItemId::GLOWSTONE,
+    ItemId::END_STONE,
+    ItemId::END_PORTAL_FRAME,
+    ItemId::DRAGON_EGG,
+    ItemId::CRAFTING_TABLE,
+    ItemId::FURNACE,
+    ItemId::TORCH,
+    ItemId::FLINT_AND_STEEL,
+    ItemId::VOID_EYE,
+    ItemId::VOID_PEARL,
+    ItemId::BLAZE_ROD,
+    ItemId::BLAZE_POWDER,
+    ItemId::WATER_BUCKET,
+    ItemId::LAVA_BUCKET,
+    ItemId::BUCKET,
+    ItemId::BOW,
+    ItemId::ARROW,
+    ItemId::DIAMOND_SWORD,
+    ItemId::DIAMOND_PICKAXE,
+    ItemId::DIAMOND_AXE,
+    ItemId::DIAMOND_SHOVEL,
+    ItemId::IRON_INGOT,
+    ItemId::GOLD_INGOT,
+    ItemId::DIAMOND,
+    ItemId::COAL,
+    ItemId::COOKED_BEEF,
+    ItemId::COOKED_PORK,
+    ItemId::BREAD,
+    ItemId::APPLE,
 ];

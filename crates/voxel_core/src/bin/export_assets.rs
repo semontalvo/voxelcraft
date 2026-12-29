@@ -1,37 +1,35 @@
-//! Exportador rápido de assets procedurales (`atlas.png` y plantilla `texture_packs/template`).
-//!
-//! Compila en ~1 segundo sin depender de Bevy ni de librerías gráficas.
+//! Exportador rápido de assets procedurales `32×32` (atlas de bloques, hoja de ítems/UI,
+//! hoja de pieles de personaje/mobs, plantilla `texture_packs/template` e ícono `.ico`).
 
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use voxel_core::atlas::{TILE_NAMES, export_atlas_png, export_template_pack, load_atlas_with_pack};
+use voxel_core::atlas::{
+    TILE_NAMES, export_atlas_png, export_template_pack, load_atlas_with_pack, write_ico_file,
+};
+use voxel_core::item_atlas::build_item_ui_atlas;
+use voxel_core::mob_skins::build_skins_contact_sheet;
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let mut atlas_out: Option<PathBuf> = None;
+    let mut item_atlas_out: Option<PathBuf> = None;
+    let mut skins_out: Option<PathBuf> = None;
     let mut template_out: Option<PathBuf> = None;
+    let mut ico_out: Option<PathBuf> = None;
 
     while let Some(arg) = args.next() {
+        let next = args.next();
         match arg.as_str() {
-            "--export-atlas" => match args.next() {
-                Some(path) => atlas_out = Some(PathBuf::from(path)),
-                None => {
-                    eprintln!("Error: falta ruta después de --export-atlas");
-                    return ExitCode::FAILURE;
-                }
-            },
-            "--export-template-pack" => match args.next() {
-                Some(dir) => template_out = Some(PathBuf::from(dir)),
-                None => {
-                    eprintln!("Error: falta directorio después de --export-template-pack");
-                    return ExitCode::FAILURE;
-                }
-            },
+            "--export-atlas" => atlas_out = next.map(PathBuf::from),
+            "--export-item-atlas" => item_atlas_out = next.map(PathBuf::from),
+            "--export-skins-sheet" => skins_out = next.map(PathBuf::from),
+            "--export-template-pack" => template_out = next.map(PathBuf::from),
+            "--export-ico" => ico_out = next.map(PathBuf::from),
             "--help" | "-h" => {
                 println!(
-                    "Uso: export_assets [--export-atlas <archivo.png>] [--export-template-pack <dir>]"
+                    "Uso: export_assets [--export-atlas <png>] [--export-item-atlas <png>] [--export-skins-sheet <png>] [--export-template-pack <dir>] [--export-ico <ico>]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -42,41 +40,67 @@ fn main() -> ExitCode {
         }
     }
 
-    if atlas_out.is_none() && template_out.is_none() {
-        eprintln!(
-            "Error: indica al menos --export-atlas <archivo.png> o --export-template-pack <dir>"
-        );
-        return ExitCode::FAILURE;
-    }
-
     let atlas = load_atlas_with_pack(None);
 
     if let Some(path) = atlas_out {
         if let Err(err) = export_atlas_png(&atlas, &path) {
-            eprintln!("Error exportando atlas a {}: {err}", path.display());
+            eprintln!("Error exportando atlas: {err}");
             return ExitCode::FAILURE;
         }
         println!(
-            "Atlas exportado: {} ({}×{})",
+            "Atlas de bloques exportado: {} ({}×{})",
             path.display(),
             atlas.width,
             atlas.height
         );
     }
 
-    if let Some(dir) = template_out {
-        if let Err(err) = export_template_pack(&atlas, &dir) {
-            eprintln!(
-                "Error exportando plantilla de texturas a {}: {err}",
-                dir.display()
-            );
+    if let Some(path) = item_atlas_out {
+        let items = build_item_ui_atlas(&atlas);
+        if let Err(err) = export_atlas_png(&items, &path) {
+            eprintln!("Error exportando hoja de ítems: {err}");
             return ExitCode::FAILURE;
         }
         println!(
-            "Plantilla exportada: {} ({} tiles)",
+            "Hoja de ítems/UI exportada: {} ({}×{})",
+            path.display(),
+            items.width,
+            items.height
+        );
+    }
+
+    if let Some(path) = skins_out {
+        let skins = build_skins_contact_sheet();
+        if let Err(err) = export_atlas_png(&skins, &path) {
+            eprintln!("Error exportando pieles: {err}");
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "Hoja de pieles exportada: {} ({}×{})",
+            path.display(),
+            skins.width,
+            skins.height
+        );
+    }
+
+    if let Some(dir) = template_out {
+        if let Err(err) = export_template_pack(&atlas, &dir) {
+            eprintln!("Error exportando plantilla: {err}");
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "Plantilla 32×32 exportada: {} ({} tiles)",
             dir.join("blocks").display(),
             TILE_NAMES.len()
         );
+    }
+
+    if let Some(path) = ico_out {
+        if let Err(err) = write_ico_file(&path) {
+            eprintln!("Error exportando icono .ico: {err}");
+            return ExitCode::FAILURE;
+        }
+        println!("Ícono exportado: {}", path.display());
     }
 
     ExitCode::SUCCESS

@@ -3,7 +3,7 @@
 
 Unicode True
 !define APP_NAME "VoxelCraft"
-!define APP_VERSION "0.2.0"
+!define APP_VERSION "1.0.0"
 !define APP_PUBLISHER "VoxelCraft"
 !define APP_EXE "VoxelCraft.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -34,7 +34,7 @@ ShowUnInstDetails show
 
 !insertmacro MUI_LANGUAGE "Spanish"
 
-VIProductVersion "0.2.0.0"
+VIProductVersion "1.0.0.0"
 VIAddVersionKey /LANG=${LANG_SPANISH} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de ${APP_NAME}"
@@ -84,16 +84,16 @@ Section "Accesos directos en el Menú Inicio" SecStartMenu
     CreateShortcut "$SMPROGRAMS\${APP_NAME}\Desinstalar ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
 SectionEnd
 
-Section "Plantilla de Texture Pack 16×16" SecTemplatePack
+Section "Plantilla de Texture Pack 32×32" SecTemplatePack
     SetOutPath "$INSTDIR\texture_packs\template"
     File /r "..\dist\staging\texture_packs\template\*.*"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Archivos principales de ${APP_NAME} (ejecutable nativo de 64 bits sin dependencias externas)."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Archivos principales de ${APP_NAME} (ejecutable nativo de 64 bits con ícono integrado y sin dependencias externas)."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Crea un icono de acceso directo en el Escritorio."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Crea accesos directos en el Menú Inicio (incluye modo diagnóstico y desinstalador)."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecTemplatePack} "Instala todas las texturas base 16×16 en PNG para facilitar la creación de texture packs personalizados."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecTemplatePack} "Instala todas las texturas base 32×32 en PNG para crear texture packs personalizados."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"

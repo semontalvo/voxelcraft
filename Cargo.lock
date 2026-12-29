@@ -4745,7 +4745,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxel_core"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "ahash",
  "image",
@@ -4757,13 +4757,14 @@ dependencies = [
 
 [[package]]
 name = "voxel_game"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "ahash",
  "bevy",
  "futures-lite",
  "serde_json",
  "voxel_core",
+ "winit",
 ]
 
 [[package]]
@@ -4925,6 +4926,7 @@ checksum = "d8eab23fefc9e41f8e841df4a9c707e8a8c4ed26e944ef69297184de2785e3be"
 dependencies = [
  "dlib",
  "log",
+ "once_cell",
  "pkg-config",
 ]
 
